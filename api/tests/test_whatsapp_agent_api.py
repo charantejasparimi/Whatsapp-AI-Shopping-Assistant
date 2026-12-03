@@ -21,10 +21,25 @@ def test_session_flow_and_history_are_bounded(monkeypatch):
 
     database._engine = None
 
-    async def fake_reply(db, text_value, context, te):
-        return "Verified stock test response", {"query": "hoodie"}, [], False
+    from app.whatsapp_types import DialogueOutput, InterpretResult
 
-    monkeypatch.setattr(agent, "shopping_reply", fake_reply)
+    real_turn = agent.dialogue.handle_turn
+
+    async def no_model(req):
+        return InterpretResult(action=None, error="no_key")  # never calls Groq
+
+    async def fake_turn(inp, catalogue, interpret):
+        if inp.stage == "assistant" and inp.text == "hoodie XL":
+            return DialogueOutput(
+                reply="Verified stock test response",
+                stage="assistant",
+                state=inp.state,
+                action="search",
+                resolved_by="model",
+            )
+        return await real_turn(inp, catalogue, no_model)
+
+    monkeypatch.setattr(agent.dialogue, "handle_turn", fake_turn)
     config = get_settings()
     assert config.whatsapp_bridge_secret
     headers = {"Authorization": "Bearer " + config.whatsapp_bridge_secret}
@@ -73,7 +88,7 @@ def test_session_flow_and_history_are_bounded(monkeypatch):
             assert event(2) == {}
             c.patch("/whatsapp/agent", headers=admin, json={"enabled": True})
             first = event(3)
-            assert "Shopping assistant" in first["reply"]
+            assert "Telugu" in first["reply"] and "English" in first["reply"]
             assert event(3) == {}
             permit = {
                 "reply_token": first["reply_token"],
@@ -82,12 +97,16 @@ def test_session_flow_and_history_are_bounded(monkeypatch):
             assert c.post(
                 "/whatsapp/internal/permit", json=permit, headers=headers
             ).json()["allowed"]
-            assert "What are you looking for" in event(4, "1")["reply"]
+            assert "Shopping assistant" in event(4, "English")["reply"]
+            assert "What are you looking for" in event(41, "1")["reply"]
             assert event(5, "hoodie XL")["reply"] == "Verified stock test response"
-            assert event(6, "owner")["reply"].startswith("I’ll leave")
+            assert "leave this chat with the shop owner" in event(6, "owner")["reply"]
             assert event(7, "hi") == {}
+            paused = c.get(f"/whatsapp/agent/history/{cid}", headers=admin).json()
+            assert paused["state"] == "human" and paused["expired"] is False
+            assert paused["agent_enabled"] and paused["contact_enabled"]
             c.post(f"/whatsapp/agent/resume/{cid}", headers=admin)
-            assert "Shopping assistant" in event(8)["reply"]
+            assert "English" in event(8)["reply"]
             assert event(9, "old", source="history") == {}
             assert event(10, "old", timestamp=int(time.time()) - 700) == {}
             c.patch("/whatsapp/agent", headers=admin, json={"self_chat": False})
