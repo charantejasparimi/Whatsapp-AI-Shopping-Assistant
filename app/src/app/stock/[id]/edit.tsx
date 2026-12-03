@@ -12,7 +12,9 @@ import { useArchive, useModel, useUpdateModel, type StockModel } from '@/lib/sto
 import { colors } from '@/theme';
 
 const toValues = (m: StockModel): FormValues => ({
-  brand: m.brand.name_en,
+  brand: m.brand?.name_en ?? '',
+  audience_id: m.audience_id ?? null,
+  category_id: m.category_id ?? null,
   code: m.code ?? '',
   title_en: m.title_en,
   title_te: m.title_te ?? '',

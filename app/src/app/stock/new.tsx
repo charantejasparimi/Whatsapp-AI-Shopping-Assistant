@@ -14,7 +14,9 @@ import { colors, fontFamily } from '@/theme';
 
 export default function NewModel() {
   const { t } = useTranslation();
-  const paste = useLocalSearchParams<{ paste?: string }>().paste === '1';
+  const params = useLocalSearchParams<{ paste?: string; collage?: string }>();
+  const paste = params.paste === '1';
+  const collage = params.collage === '1';
   const [values, setValues] = useState<FormValues>(emptyForm);
   const [checks, setChecks] = useState<Set<keyof FormValues>>(new Set());
   const [colours, setColours] = useState<NewColour[]>([]);
@@ -53,7 +55,7 @@ export default function NewModel() {
     create.mutate(
       { ...fields, colours, raw_text: rawText },
       {
-        onSuccess: (m) => router.replace(`/stock/${m.id}`),
+        onSuccess: (m) => router.replace(collage ? `/stock/${m.id}/collage` : `/stock/${m.id}`),
         onError: (err) =>
           setFailure(err instanceof ApiError && err.status === 409 ? t('stock.form.duplicate') : t('common.networkError')),
       },
@@ -68,6 +70,7 @@ export default function NewModel() {
           <Txt weight={700} style={styles.title} accessibilityRole="header">
             {t('stock.form.newTitle')}
           </Txt>
+          {collage ? <Txt style={{ color: colors.muted }}>{t('collage.newHint')}</Txt> : null}
           {paste ? <PastePanel onDraft={applyDraft} /> : null}
           <ModelFieldsForm
             values={values}

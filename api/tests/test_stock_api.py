@@ -20,11 +20,17 @@ pytestmark = pytest.mark.skipif(
 def client():
     from app.main import app
 
-    from datetime import UTC, datetime
-
     brand = f"Test Brand {secrets.token_hex(4)}"
-    started = datetime.now(UTC)
-    with TestClient(app) as c:
+    class TrackedClient(TestClient):
+        def post(self, url, **kwargs):
+            response = super().post(url, **kwargs)
+            if url == "/uploads/photo" and response.status_code == 201:
+                up = response.json()
+                self.upload_ids.extend([up["upload_id"], up["thumb_upload_id"]])
+            return response
+
+    with TrackedClient(app) as c:
+        c.upload_ids = []
         c.brand = brand
         yield c
         # Clean up: models cascade to colours, sizes and movements.
@@ -32,11 +38,20 @@ def client():
 
         async def cleanup():
             async with get_engine().begin() as conn:
+                # Delete only files owned by this test run, including generated crops.
+                keys = (await conn.execute(text("""
+                    DELETE FROM uploads WHERE id = ANY(:ids) OR object_key IN (
+                        SELECT p.object_key FROM photos p JOIN colours c ON c.id = p.colour_id
+                        JOIN models m ON m.id = c.model_id JOIN brands b ON b.id = m.brand_id WHERE b.name_en = :b
+                        UNION ALL
+                        SELECT p.thumb_key FROM photos p JOIN colours c ON c.id = p.colour_id
+                        JOIN models m ON m.id = c.model_id JOIN brands b ON b.id = m.brand_id WHERE b.name_en = :b
+                    ) RETURNING object_key
+                """), {"ids": c.upload_ids, "b": brand})).scalars().all()
                 await conn.execute(
                     text("DELETE FROM models WHERE brand_id IN (SELECT id FROM brands WHERE name_en = :b)"), {"b": brand}
                 )
                 await conn.execute(text("DELETE FROM brands WHERE name_en = :b"), {"b": brand})
-                keys = (await conn.execute(text("DELETE FROM uploads WHERE created_at > :t RETURNING object_key"), {"t": started})).scalars().all()
             if keys:
                 from app.storage import get_s3
 
@@ -45,6 +60,8 @@ def client():
                 )
 
         c.portal.call(cleanup)
+        # TestClient fixtures use separate event loops; do not reuse old asyncpg connections.
+        c.portal.call(get_engine().dispose)
 
 
 def new_model(client, **extra):
@@ -141,7 +158,7 @@ def test_add_colour_and_size_then_edit(client):
 
 def test_bad_input_is_rejected(client):
     assert client.post("/stock/models", json={"brand": client.brand, "title_en": "X", "colours": [{"key": "rainbow"}]}).status_code == 422
-    assert client.post("/stock/models", json={"brand": " ", "title_en": "X"}).status_code == 422
+    assert client.post("/stock/models", json={"brand": " ", "title_en": " "}).status_code == 422
     assert client.post("/stock/adjust", json={"colour_id": 1, "size_label": "L", "delta": 0}).status_code == 422
 
 
@@ -208,3 +225,56 @@ def test_attach_refuses_missing_or_wrong_size_files(client):
 def test_upload_size_limits(client):
     assert client.post("/uploads/photo", json={"bytes": 2_000_000, "thumb_bytes": 100}).status_code == 422
     assert client.post("/uploads/photo", json={"bytes": 1000, "thumb_bytes": 300_000}).status_code == 422
+
+
+def test_collage_four_crops_original_retry_and_quantities(client, monkeypatch):
+    from io import BytesIO
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    import httpx
+    from PIL import Image
+    import app.collages as collages
+
+    m = new_model(client)
+    image = Image.new('RGB', (400, 400))
+    keys = ['red', 'blue', 'green', 'yellow']
+    boxes = []
+    for i, key in enumerate(keys):
+        x, y = i % 2 * 200, i // 2 * 200
+        image.paste(key, (x, y, x + 200, y + 200))
+        boxes.append({'x': x / 400, 'y': y / 400, 'width': 0.5, 'height': 0.5, 'colour': key})
+    buf = BytesIO()
+    image.save(buf, 'JPEG', quality=90)
+    photo = buf.getvalue()
+    up = _upload_photo(client, photo, photo)
+    # Deterministic provider response exercises the vision route without a paid AI call.
+    import json
+    completion = AsyncMock(return_value=SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps({'boxes': boxes})))]))
+    monkeypatch.setattr(collages, 'get_ai', lambda: SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=completion))))
+    suggested = client.post('/collages/suggest', json={'upload_id': up['upload_id']})
+    assert suggested.status_code == 200, suggested.text
+    assert suggested.json()['boxes'] == boxes
+    completion.side_effect = RuntimeError('provider unavailable')
+    assert client.post('/collages/suggest', json={'upload_id': up['upload_id']}).status_code == 503
+
+    body = {'upload_id': up['upload_id'], 'thumb_upload_id': up['thumb_upload_id'], 'boxes': boxes}
+    path = f"/collages/models/{m['id']}/split"
+    assert client.post(path, json=body | {'boxes': [boxes[0] | {'width': 2}]}).status_code == 422
+    r = client.post(path, json=body)
+    assert r.status_code == 201, r.text
+    result = r.json()
+    assert result['pieces'] == m['pieces']
+    for key in keys:
+        colour = next(c for c in result['colours'] if c['key'] == key)
+        assert len(colour['photos']) == 1
+        p = colour['photos'][0]
+        assert (p['width'], p['height'], p['source_collage_id']) == (200, 200, up['upload_id'])
+        with Image.open(BytesIO(httpx.get(p['url'], timeout=60).content)) as cropped:
+            expected = Image.new('RGB', (1, 1), key).getpixel((0, 0))
+            assert max(abs(a - b) for a, b in zip(cropped.getpixel((100, 100)), expected)) < 8
+    original = client.get(f"/collages/sources/{up['upload_id']}")
+    assert original.status_code == 200
+    assert httpx.get(original.json()['url'], timeout=60).content == photo
+    assert client.post(path, json=body).status_code == 404  # Already claimed: no duplicate photos.
+    again = client.get(f"/stock/models/{m['id']}").json()
+    assert sum(len(c['photos']) for c in again['colours']) == 4

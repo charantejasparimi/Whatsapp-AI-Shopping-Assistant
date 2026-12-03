@@ -35,7 +35,7 @@ export async function compressPhoto(asset: Pick<ImagePickerAsset, 'uri' | 'width
   return { main: main!, thumb };
 }
 
-type Presigned = { upload_id: number; thumb_upload_id: number; put_url: string; thumb_put_url: string; content_type: string };
+export type Presigned = { upload_id: number; thumb_upload_id: number; put_url: string; thumb_put_url: string; content_type: string };
 
 async function put(url: string, blob: Blob, contentType: string) {
   let res: Response;
@@ -48,16 +48,21 @@ async function put(url: string, blob: Blob, contentType: string) {
 }
 
 // Shrink, upload both files straight to the bucket, then attach them to the colour.
-export async function uploadPhoto(colourId: number, asset: Pick<ImagePickerAsset, 'uri' | 'width' | 'height'>) {
+export async function uploadSource(asset: Pick<ImagePickerAsset, 'uri' | 'width' | 'height'>) {
   const { main, thumb } = await compressPhoto(asset);
   const up = await request<Presigned>('/uploads/photo', {
     method: 'POST',
     json: { bytes: main.blob.size, thumb_bytes: thumb.blob.size },
   });
   await Promise.all([put(up.put_url, main.blob, up.content_type), put(up.thumb_put_url, thumb.blob, up.content_type)]);
+  return { ...up, width: main.width, height: main.height };
+}
+
+export async function uploadPhoto(colourId: number, asset: Pick<ImagePickerAsset, 'uri' | 'width' | 'height'>) {
+  const up = await uploadSource(asset);
   return request<StockModel>(`/stock/colours/${colourId}/photos`, {
     method: 'POST',
-    json: { upload_id: up.upload_id, thumb_upload_id: up.thumb_upload_id, width: main.width, height: main.height },
+    json: { upload_id: up.upload_id, thumb_upload_id: up.thumb_upload_id, width: up.width, height: up.height },
   });
 }
 

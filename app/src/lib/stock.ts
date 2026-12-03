@@ -4,12 +4,26 @@ import { request } from './api';
 
 export type PaletteColour = { key: string; name_en: string; name_te: string; hex: string };
 export type Size = { label: string; qty: number; low: boolean };
-export type Photo = { id: number; url: string; thumb_url: string; width: number; height: number };
+export type Photo = { source_collage_id: number | null; id: number; url: string; thumb_url: string; width: number; height: number };
 export type Colour = PaletteColour & { id: number; sizes: Size[]; pieces: number; photos: Photo[] };
 export type Brand = { id: number; name_en: string; name_te: string | null };
+export type StockOption = {
+  id: number;
+  kind: 'audience' | 'category' | 'fabric';
+  name_en: string;
+  name_te: string | null;
+  audience_id: number | null;
+  active: boolean;
+  sort: number;
+};
+export type NewStockOption = Pick<StockOption, 'kind' | 'name_en'> & Partial<Pick<StockOption, 'name_te' | 'audience_id'>>;
 export type StockModel = {
   id: number;
-  brand: Brand;
+  brand: Brand | null;
+  audience_id: number | null;
+  category_id: number | null;
+  audience: StockOption | null;
+  category: StockOption | null;
   code: string | null;
   title_en: string;
   title_te: string | null;
@@ -25,7 +39,9 @@ export type StockModel = {
 };
 export type Summary = { models: number; pieces: number; low_models: number };
 export type ModelFields = {
-  brand: string;
+  brand: string | null;
+  audience_id: number | null;
+  category_id: number | null;
   code: string | null;
   title_en: string;
   title_te: string | null;
@@ -44,15 +60,18 @@ const keys = {
   summary: ['stock', 'summary'] as const,
   brands: ['stock', 'brands'] as const,
   palette: ['stock', 'palette'] as const,
+  options: ['stock', 'options'] as const,
 };
 
-export type ListFilter = { q: string; brandId: number | null; low: boolean };
+export type ListFilter = { q: string; brandId: number | null; low: boolean; audienceId?: number | null; categoryId?: number | null };
 
 function qs(f: ListFilter): string {
   const p = new URLSearchParams();
   if (f.q.trim()) p.set('q', f.q.trim());
   if (f.brandId != null) p.set('brand_id', String(f.brandId));
   if (f.low) p.set('low', 'true');
+  if (f.audienceId != null) p.set('audience_id', String(f.audienceId));
+  if (f.categoryId != null) p.set('category_id', String(f.categoryId));
   const s = p.toString();
   return s ? `?${s}` : '';
 }
@@ -79,6 +98,42 @@ export const usePalette = () =>
     queryFn: ({ signal }) => request<PaletteColour[]>('/stock/palette', { signal }),
     staleTime: Infinity,
   });
+
+export const stockOptionName = (option: Pick<StockOption, 'name_en' | 'name_te'>, lang: string) =>
+  lang === 'te' && option.name_te ? option.name_te : option.name_en;
+
+export const useStockOptions = () =>
+  useQuery({
+    queryKey: keys.options,
+    queryFn: ({ signal }) => request<StockOption[]>('/stock/options', { signal }),
+  });
+
+function settleOption(qc: QueryClient, option: StockOption) {
+  qc.setQueryData<StockOption[]>(keys.options, (old) => {
+    const others = (old ?? []).filter((item) => item.id !== option.id);
+    return [...others, option].sort((a, b) => a.sort - b.sort || a.id - b.id);
+  });
+  void qc.invalidateQueries({ queryKey: keys.options });
+  void qc.invalidateQueries({ queryKey: ['stock', 'list'] });
+  void qc.invalidateQueries({ queryKey: ['stock', 'model'] });
+}
+
+export function useCreateStockOption() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: NewStockOption) => request<StockOption>('/stock/options', { method: 'POST', json: body }),
+    onSuccess: (option) => settleOption(qc, option),
+  });
+}
+
+export function useUpdateStockOption() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, ...body }: { id: number } & Partial<Pick<StockOption, 'name_en' | 'name_te' | 'active' | 'sort'>>) =>
+      request<StockOption>(`/stock/options/${id}`, { method: 'PATCH', json: body }),
+    onSuccess: (option) => settleOption(qc, option),
+  });
+}
 
 // After any write: put the fresh model in the cache and refetch lists and counts.
 function settle(qc: QueryClient, m: StockModel) {

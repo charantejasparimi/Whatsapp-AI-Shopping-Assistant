@@ -48,7 +48,7 @@ export const Field = forwardRef<ComponentRef<typeof TextInput>, Props>(function 
 });
 
 const styles = StyleSheet.create({
-  wrap: { gap: 6, flex: 1, minWidth: 0 },
+  wrap: { gap: 6, flexGrow: 1, minWidth: 0 },
   labelRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 6 },
   label: { fontSize: 13, flexShrink: 1 },
   check: { fontSize: 11, color: '#5C4400', backgroundColor: '#FFE38A', paddingHorizontal: 8, paddingVertical: 2, borderRadius: 999, overflow: 'hidden' },

@@ -3,9 +3,10 @@ import { ActivityIndicator, Pressable, ScrollView, StyleSheet, TextInput, View }
 import { useTranslation } from 'react-i18next';
 
 import { translate } from '@/lib/ai';
-import { colourName, SIZE_PRESETS, useBrands, usePalette, type ModelFields, type NewColour } from '@/lib/stock';
+import { colourName, SIZE_PRESETS, stockOptionName, useBrands, usePalette, useStockOptions, type ModelFields, type NewColour } from '@/lib/stock';
 import { colors, fontFamily } from '@/theme';
 
+import { CatalogSelect } from './catalog-select';
 import { Field } from './field';
 import { CloseIcon, PlusIcon } from './icons-extra';
 import { PalettePicker } from './palette-picker';
@@ -13,6 +14,8 @@ import { Txt } from './txt';
 
 export type FormValues = {
   brand: string;
+  audience_id: number | null;
+  category_id: number | null;
   code: string;
   title_en: string;
   title_te: string;
@@ -23,6 +26,8 @@ export type FormValues = {
 
 export const emptyForm: FormValues = {
   brand: '',
+  audience_id: null,
+  category_id: null,
   code: '',
   title_en: '',
   title_te: '',
@@ -36,7 +41,6 @@ type Errors = Partial<Record<keyof FormValues, string>>;
 // Check the form and turn it into what the API takes. Returns errors keyed by field.
 export function toFields(v: FormValues, t: (k: string) => string): { fields?: ModelFields; errors: Errors } {
   const errors: Errors = {};
-  if (!v.brand.trim()) errors.brand = t('stock.form.required');
   if (!v.title_en.trim()) errors.title_en = t('stock.form.required');
   const price = v.price.replace(/[₹,\s]/g, '');
   if (price && !/^\d+(\.\d{1,2})?$/.test(price)) errors.price = t('stock.form.badPrice');
@@ -46,7 +50,9 @@ export function toFields(v: FormValues, t: (k: string) => string): { fields?: Mo
   return {
     errors,
     fields: {
-      brand: v.brand.trim(),
+      brand: opt(v.brand),
+      audience_id: v.audience_id,
+      category_id: v.category_id,
       code: opt(v.code),
       title_en: v.title_en.trim(),
       title_te: opt(v.title_te),
@@ -73,8 +79,21 @@ export function ModelFieldsForm({
   checks?: Checks;
   onTranslated?: (field: keyof FormValues) => void;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const brands = useBrands();
+  const options = useStockOptions();
+  const allOptions = options.data ?? [];
+  const audiences = allOptions.filter((o) => o.kind === 'audience' && (o.active || o.id === values.audience_id));
+  const categories = allOptions.filter((o) => o.kind === 'category' && o.active && (o.audience_id == null || o.audience_id === values.audience_id));
+  const fabrics = allOptions.filter((o) => o.kind === 'fabric' && o.active);
+  const category = allOptions.find((o) => o.id === values.category_id);
+  const fabric = allOptions.find((o) => o.kind === 'fabric' && o.name_en.toLowerCase() === values.fabric.trim().toLowerCase());
+  const [customFabric, setCustomFabric] = useState(false);
+  const showCustomFabric = customFabric || (!!values.fabric && !fabric);
+  const pickAudience = (audienceId: number | null) => {
+    const incompatible = category && category.audience_id != null && category.audience_id !== audienceId;
+    onChange({ ...values, audience_id: audienceId, category_id: incompatible ? null : values.category_id }, 'audience_id');
+  };
   const set = (k: keyof FormValues) => (text: string) => onChange({ ...values, [k]: text }, k);
   const [translating, setTranslating] = useState(false);
   const [translateError, setTranslateError] = useState<string | null>(null);
@@ -100,10 +119,35 @@ export function ModelFieldsForm({
 
   return (
     <View style={{ gap: 14 }}>
+      <View style={styles.catalogCard}>
+        <Txt weight={700} style={{ fontSize: 13 }}>{t('catalog.audience')}</Txt>
+        <View style={styles.audienceRow}>
+          {[null, ...audiences].map((option) => {
+            const selected = values.audience_id === (option?.id ?? null);
+            return <Pressable key={option?.id ?? 'none'} accessibilityRole="button" accessibilityState={{ selected }}
+              onPress={() => pickAudience(option?.id ?? null)} style={[styles.audienceChip, selected && styles.audienceOn]}>
+              <Txt weight={700} style={{ color: selected ? '#fff' : colors.stockDeep }}>{option ? stockOptionName(option, i18n.language) : t('catalog.notSet')}</Txt>
+              {option && !option.active ? <Txt style={{ color: selected ? '#fff' : colors.muted, fontSize: 11 }}>{t('catalog.hiddenOption')}</Txt> : null}
+            </Pressable>;
+          })}
+        </View>
+        <CatalogSelect label={t('catalog.category')} options={categories} selectedId={values.category_id}
+          selectedLabel={category ? stockOptionName(category, i18n.language) : undefined}
+          createKind="category" audienceId={values.audience_id}
+          onSelect={(option) => onChange({ ...values, category_id: option?.id ?? null,
+            title_en: values.title_en.trim() ? values.title_en : option?.name_en ?? '',
+            title_te: values.title_te.trim() ? values.title_te : option?.name_te ?? '',
+          }, 'category_id')} />
+        <Txt style={styles.hint}>{t('catalog.categoryHint')}</Txt>
+        {options.isPending ? <ActivityIndicator color={colors.stock} size="small" /> : null}
+        {options.isError ? <Pressable accessibilityRole="button" onPress={() => void options.refetch()} style={{ minHeight: 44, justifyContent: 'center' }}>
+          <Txt style={{ color: colors.danger }}>{t('catalog.loadFailed')}</Txt>
+        </Pressable> : null}
+      </View>
       <View style={styles.pair}>
-        <Field label={t('stock.form.brand')} value={values.brand} onChangeText={set('brand')} autoCapitalize="characters" error={errors.brand} maxLength={80} check={checks.has('brand')} />
+        <Field label={t('catalog.brandOptional')} value={values.brand} onChangeText={set('brand')} autoCapitalize="characters" error={errors.brand} maxLength={80} check={checks.has('brand')} />
         <View style={{ width: 130 }}>
-          <Field label={t('stock.form.code')} value={values.code} onChangeText={set('code')} autoCapitalize="characters" maxLength={40} check={checks.has('code')} />
+          <Field label={t('catalog.codeOptional')} value={values.code} onChangeText={set('code')} autoCapitalize="characters" maxLength={40} check={checks.has('code')} />
         </View>
       </View>
       {known.length ? (
@@ -117,10 +161,11 @@ export function ModelFieldsForm({
           ))}
         </ScrollView>
       ) : null}
-      <Txt style={styles.hint}>{t('stock.form.codeHint')}</Txt>
+      <Txt style={styles.hint}>{t('catalog.brandCodeHint')}</Txt>
 
       <Field
         label={t('stock.form.titleEn')}
+        hint={t('catalog.titleHint')}
         value={values.title_en}
         onChangeText={set('title_en')}
         error={errors.title_en}
@@ -155,7 +200,11 @@ export function ModelFieldsForm({
       />
 
       <View style={styles.pair}>
-        <Field label={t('stock.form.fabric')} value={values.fabric} onChangeText={set('fabric')} maxLength={80} check={checks.has('fabric')} />
+        <CatalogSelect label={t('stock.form.fabric')} options={fabrics} selectedId={fabric?.id}
+          selectedLabel={fabric ? stockOptionName(fabric, i18n.language) : showCustomFabric ? t('catalog.other') : undefined}
+          check={checks.has('fabric')} createKind="fabric"
+          onSelect={(option) => { setCustomFabric(false); set('fabric')(option?.name_en ?? ''); }}
+          onOther={() => { setCustomFabric(true); set('fabric')(''); }} />
         <View style={{ width: 130 }}>
           <Field
             label={t('stock.form.price')}
@@ -169,6 +218,8 @@ export function ModelFieldsForm({
         </View>
       </View>
       {!errors.price ? <Txt style={[styles.hint, { marginTop: -8, textAlign: 'right' }]}>{t('stock.form.priceHint')}</Txt> : null}
+      {showCustomFabric ? <Field label={t('catalog.fabricName')} value={values.fabric} onChangeText={set('fabric')}
+        maxLength={80} placeholder={t('catalog.fabricPlaceholder')} hint={t('catalog.fabricCustomHint')} check={checks.has('fabric')} /> : null}
 
       <View style={{ width: 180 }}>
         <Field
@@ -332,6 +383,10 @@ function SizesEditor({ colour, onChange }: { colour: NewColour; onChange: (c: Ne
 }
 
 const styles = StyleSheet.create({
+  catalogCard: { backgroundColor: '#FFF8F0', borderRadius: 16, borderWidth: 1, borderColor: '#F1D6BE', padding: 14, gap: 10 },
+  audienceRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  audienceChip: { minHeight: 46, paddingHorizontal: 18, paddingVertical: 10, borderWidth: 1, borderColor: '#E8C3A8', borderRadius: 999, backgroundColor: '#fff', justifyContent: 'center' },
+  audienceOn: { backgroundColor: colors.stock, borderColor: colors.stock },
   pair: { flexDirection: 'row', gap: 12 },
   translateRow: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: -4 },
   translate: {

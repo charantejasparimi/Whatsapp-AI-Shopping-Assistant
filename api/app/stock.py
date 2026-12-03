@@ -11,7 +11,16 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import Db
-from app.models import Brand, Colour, ColourSize, Model, Photo, StockMovement
+from app.models import (
+    Brand,
+    Colour,
+    ColourSize,
+    Model,
+    Photo,
+    StockMovement,
+    StockOption,
+)
+from app.options import option_out, validate_model_options
 from app.palette import PALETTE, normalize_size, size_sort
 from app.uploads import claim, presign_get
 
@@ -59,6 +68,8 @@ class ColourIn(BaseModel):
 
 
 class ModelFields(BaseModel):
+    audience_id: int | None = Field(default=None, gt=0)
+    category_id: int | None = Field(default=None, gt=0)
     code: str | None = Field(default=None, max_length=40)
     title_en: str = Field(min_length=1, max_length=120)
     title_te: str | None = Field(default=None, max_length=120)
@@ -73,17 +84,21 @@ class ModelFields(BaseModel):
 
 
 class ModelCreate(ModelFields):
-    brand: str = Field(min_length=1, max_length=80)
+    @field_validator("title_en")
+    @classmethod
+    def _title(cls, v: str) -> str:
+        if not v:
+            raise ValueError("Model name is required")
+        return v
+
+    brand: str | None = Field(default=None, max_length=80)
     raw_text: str | None = Field(default=None, max_length=4000)
     colours: list[ColourIn] = Field(default=[], max_length=40)
 
     @field_validator("brand")
     @classmethod
-    def _brand(cls, v: str) -> str:
-        v = _clean(v) or ""
-        if not v:
-            raise ValueError("Brand is required")
-        return v
+    def _brand(cls, v: str | None) -> str | None:
+        return _clean(v)
 
     @model_validator(mode="after")
     def _unique_colours(self):
@@ -94,7 +109,20 @@ class ModelCreate(ModelFields):
 
 
 class ModelUpdate(ModelFields):
+    title_en: str | None = Field(default=None, min_length=1, max_length=120)
     brand: str | None = Field(default=None, max_length=80)
+
+    @field_validator("brand")
+    @classmethod
+    def _brand(cls, v: str | None) -> str | None:
+        return _clean(v)
+
+    @field_validator("title_en")
+    @classmethod
+    def _title(cls, v: str | None) -> str:
+        if not v:
+            raise ValueError("Model name is required")
+        return v
 
 
 class PhotoIn(BaseModel):
@@ -139,6 +167,7 @@ def _photo_out(p: Photo) -> dict:
         "id": p.id,
         "url": presign_get(p.object_key),
         "thumb_url": presign_get(p.thumb_key),
+        "source_collage_id": p.source_collage_id,
         "width": p.width,
         "height": p.height,
     }
@@ -148,7 +177,11 @@ def _model_out(m: Model) -> dict:
     colours = [_colour_out(c, m.low_stock_threshold) for c in m.colours]
     return {
         "id": m.id,
-        "brand": {"id": m.brand.id, "name_en": m.brand.name_en, "name_te": m.brand.name_te},
+        "brand": {"id": m.brand.id, "name_en": m.brand.name_en, "name_te": m.brand.name_te} if m.brand else None,
+        "audience_id": m.audience_id,
+        "category_id": m.category_id,
+        "audience": option_out(m.audience) if m.audience else None,
+        "category": option_out(m.category) if m.category else None,
         "code": m.code,
         "title_en": m.title_en,
         "title_te": m.title_te,
@@ -236,13 +269,19 @@ async def list_models(
     db: Db,
     q: Annotated[str | None, Query(max_length=80)] = None,
     brand_id: int | None = None,
+    audience_id: int | None = None,
+    category_id: int | None = None,
     low: bool = False,
     archived: bool = False,
 ):
-    stmt = select(Model).join(Model.brand)
+    stmt = select(Model).outerjoin(Model.brand)
     stmt = stmt.where(Model.archived_at.is_not(None) if archived else Model.archived_at.is_(None))
     if brand_id is not None:
         stmt = stmt.where(Model.brand_id == brand_id)
+    if audience_id is not None:
+        stmt = stmt.where(Model.audience_id == audience_id)
+    if category_id is not None:
+        stmt = stmt.where(Model.category_id == category_id)
     if q and q.strip():
         like = f"%{q.strip()}%"
         stmt = stmt.where(
@@ -253,6 +292,8 @@ async def list_models(
                 Model.fabric.ilike(like),
                 Brand.name_en.ilike(like),
                 Brand.name_te.ilike(like),
+                Model.audience.has(or_(StockOption.name_en.ilike(like), StockOption.name_te.ilike(like))),
+                Model.category.has(or_(StockOption.name_en.ilike(like), StockOption.name_te.ilike(like))),
             )
         )
     if low:
@@ -268,8 +309,9 @@ async def list_models(
 
 @router.post("/models", status_code=status.HTTP_201_CREATED)
 async def create_model(body: ModelCreate, db: Db):
-    brand = await _brand(db, body.brand)
-    m = Model(brand_id=brand.id, brand=brand, **body.model_dump(exclude={"brand", "colours"}))
+    await validate_model_options(db, body.audience_id, body.category_id)
+    brand = await _brand(db, body.brand) if body.brand else None
+    m = Model(brand_id=brand.id if brand else None, brand=brand, **body.model_dump(exclude={"brand", "colours"}))
     m.colours = []
     for i, c in enumerate(body.colours):
         _add_colour(m, c, i)
@@ -294,11 +336,15 @@ async def get_model(model_id: int, db: Db):
 async def update_model(model_id: int, body: ModelUpdate, db: Db):
     m = await _load(db, model_id)
     fields = body.model_dump(exclude_unset=True, exclude={"brand"})
+    await validate_model_options(
+        db, fields.get("audience_id", m.audience_id), fields.get("category_id", m.category_id),
+        previous_audience_id=m.audience_id, previous_category_id=m.category_id,
+    )
     for k, v in fields.items():
         setattr(m, k, v)
-    if body.brand:
-        b = await _brand(db, _clean(body.brand) or body.brand)
-        m.brand_id, m.brand = b.id, b
+    if "brand" in body.model_fields_set:
+        b = await _brand(db, body.brand) if body.brand else None
+        m.brand_id, m.brand = b.id if b else None, b
     try:
         await db.commit()
     except IntegrityError:

@@ -13,6 +13,7 @@ import { Txt } from '@/components/txt';
 import { ApiError } from '@/lib/api';
 import {
   colourName,
+  stockOptionName,
   rupees,
   titleOf,
   useAddColour,
@@ -54,7 +55,7 @@ export default function ModelDetail() {
 
   const lang = i18n.language;
   const selected = m.colours.find((c) => c.key === pickedKey) ?? m.colours[0];
-  const meta = [m.brand.name_en, m.code, m.fabric].filter(Boolean).join(' · ');
+  const meta = [m.brand?.name_en, m.code, m.fabric].filter(Boolean).join(' · ');
 
   return (
     <SafeAreaView style={styles.screen}>
@@ -75,6 +76,9 @@ export default function ModelDetail() {
           <Txt weight={700} style={styles.title} accessibilityRole="header">
             {titleOf(m, lang)}
           </Txt>
+          {m.audience || m.category ? <Txt weight={600} style={{ color: colors.stockDeep, marginTop: 6 }}>
+            {[m.audience && stockOptionName(m.audience, lang), m.category && stockOptionName(m.category, lang)].filter(Boolean).join(' · ')}
+          </Txt> : null}
           <Txt style={styles.meta}>
             {meta}
             {meta ? ' · ' : ''}
@@ -112,6 +116,9 @@ export default function ModelDetail() {
           </Pressable>
         </ScrollView>
 
+        <Pressable accessibilityRole="link" onPress={() => router.push(`/stock/${id}/collage`)} style={styles.edit}>
+          <Txt weight={700} style={{ color: colors.stock }}>{t('collage.title')}</Txt>
+        </Pressable>
         {selected ? <ColourPhotos key={`photos-${selected.id}`} modelId={id} colour={selected} /> : null}
 
         {selected ? (

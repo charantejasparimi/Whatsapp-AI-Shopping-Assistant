@@ -7,9 +7,11 @@ import { useTranslation } from 'react-i18next';
 
 import { ChevronRight } from '@/components/icons';
 import { CloseIcon, PhotoIcon, PlusIcon, SearchIcon } from '@/components/icons-extra';
+import { CatalogSelect } from '@/components/catalog-select';
+import { StockTabs } from '@/components/stock-tabs';
 import { SideScreen } from '@/components/side-screen';
 import { Txt } from '@/components/txt';
-import { rupees, titleOf, useArchive, useBrands, useModels, useSummary, type StockModel } from '@/lib/stock';
+import { rupees, titleOf, stockOptionName, useStockOptions, useArchive, useBrands, useModels, useSummary, type StockModel } from '@/lib/stock';
 import { colors, fontFamily } from '@/theme';
 
 export default function StockList() {
@@ -19,11 +21,17 @@ export default function StockList() {
   const [q, setQ] = useState('');
   const [brandId, setBrandId] = useState<number | null>(null);
   const [low, setLow] = useState(false);
+  const [audienceId, setAudienceId] = useState<number | null>(null);
+  const [categoryId, setCategoryId] = useState<number | null>(null);
+  const options = useStockOptions();
+  const audiences = (options.data ?? []).filter((o) => o.kind === 'audience' && o.active);
+  const categories = (options.data ?? []).filter((o) => o.kind === 'category' && o.active && (audienceId === null || o.audience_id === null || o.audience_id === audienceId));
+  const selectedCategory = categories.find((o) => o.id === categoryId);
   const query = useDeferredValue(q);
 
   const summary = useSummary();
   const brands = useBrands();
-  const models = useModels({ q: query, brandId, low });
+  const models = useModels({ q: query, brandId, low, audienceId, categoryId });
 
   // "Model archived · Undo" for 8 seconds after archiving from the edit screen.
   const [dismissed, setDismissed] = useState<string | null>(null);
@@ -37,7 +45,7 @@ export default function StockList() {
   }, [params.archived]);
 
   const s = summary.data;
-  const filtered = q.trim() !== '' || brandId !== null || low;
+  const filtered = q.trim() !== '' || brandId !== null || low || audienceId !== null || categoryId !== null;
 
   return (
     <SideScreen
@@ -45,6 +53,7 @@ export default function StockList() {
       subtitle={s ? `${t('stock.piecesCount', { count: s.pieces })} · ${t('stock.modelsCount', { count: s.models })}` : undefined}
       color={colors.stock}
       deep={colors.stockDeep}>
+      <StockTabs active="items" />
       <View style={styles.searchWrap}>
         <View style={styles.search}>
           <SearchIcon />
@@ -68,7 +77,7 @@ export default function StockList() {
 
       <View>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
-          <Chip label={t('stock.all')} on={brandId === null && !low} onPress={() => (setBrandId(null), setLow(false))} />
+          <Chip label={t('catalog.allBrands')} on={brandId === null && !low} onPress={() => (setBrandId(null), setLow(false))} />
           {(brands.data ?? []).map((b) => (
             <Chip key={b.id} label={b.name_en} on={brandId === b.id} onPress={() => setBrandId(brandId === b.id ? null : b.id)} />
           ))}
@@ -76,6 +85,19 @@ export default function StockList() {
             <Chip label={t('stock.lowChip', { count: s.low_models })} on={low} warn onPress={() => setLow(!low)} />
           ) : null}
         </ScrollView>
+      </View>
+
+      <View>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
+          <Chip label={t('catalog.allAudiences')} on={audienceId === null} onPress={() => { setAudienceId(null); setCategoryId(null); }} />
+          {audiences.map((o) => <Chip key={o.id} label={stockOptionName(o, i18n.language)} on={audienceId === o.id}
+            onPress={() => { setAudienceId(audienceId === o.id ? null : o.id); setCategoryId(null); }} />)}
+        </ScrollView>
+        <View style={{ paddingHorizontal: 20, paddingBottom: 12 }}>
+          <CatalogSelect label={t('catalog.category')} options={categories} selectedId={categoryId}
+            selectedLabel={selectedCategory ? stockOptionName(selectedCategory, i18n.language) : t('catalog.allCategories')}
+            onSelect={(o) => setCategoryId(o?.id ?? null)} />
+        </View>
       </View>
 
       <FlatList
@@ -157,7 +179,7 @@ function Chip({ label, on, warn, onPress }: { label: string; on: boolean; warn?:
 
 function ModelRow({ m }: { m: StockModel }) {
   const { t, i18n } = useTranslation();
-  const meta = [m.brand.name_en, m.code, m.sizes.join(' ')].filter(Boolean).join(' · ');
+  const meta = [m.brand?.name_en, m.code, m.sizes.join(' ')].filter(Boolean).join(' · ');
   return (
     <Pressable
       accessibilityRole="link"
@@ -188,9 +210,10 @@ function ModelRow({ m }: { m: StockModel }) {
             </View>
           ) : null}
         </View>
-        <Txt style={styles.meta} numberOfLines={1}>
-          {meta}
-        </Txt>
+        {m.audience || m.category ? <Txt style={styles.classification} numberOfLines={1}>
+          {[m.audience && stockOptionName(m.audience, i18n.language), m.category && stockOptionName(m.category, i18n.language)].filter(Boolean).join(' · ')}
+        </Txt> : null}
+        {meta ? <Txt style={styles.meta} numberOfLines={1}>{meta}</Txt> : null}
         {m.colours.length ? (
           <View style={styles.dots}>
             {m.colours.map((c) => (
@@ -251,6 +274,7 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   thumbImg: { width: '100%', height: '100%' },
+  classification: { fontSize: 12, color: colors.stockDeep, marginTop: 4 },
   meta: { fontSize: 13, color: colors.muted, marginTop: 2 },
   dots: { flexDirection: 'row', gap: 5, marginTop: 8, flexWrap: 'wrap' },
   dot: { width: 16, height: 16, borderRadius: 999, borderWidth: 1, borderColor: 'rgba(0,0,0,0.15)' },

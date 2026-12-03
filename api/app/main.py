@@ -6,8 +6,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 
 from app.ai_routes import router as ai_router
+from app.collages import router as collages_router
 from app.config import get_settings
 from app.db import get_engine
+from app.options import router as options_router
 from app.stock import router as stock_router
 from app.uploads import router as uploads_router
 
@@ -22,8 +24,10 @@ app.add_middleware(
     allow_headers=["*"],
 )
 app.include_router(stock_router)
+app.include_router(options_router)
 app.include_router(uploads_router)
 app.include_router(ai_router)
+app.include_router(collages_router)
 
 
 def _fail(service: str, error: Exception) -> HTTPException:

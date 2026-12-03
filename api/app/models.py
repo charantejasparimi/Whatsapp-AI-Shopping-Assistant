@@ -9,6 +9,7 @@ from decimal import Decimal
 
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     CheckConstraint,
     DateTime,
     ForeignKey,
@@ -38,6 +39,25 @@ class Brand(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class StockOption(Base):
+    """Editable choices; hiding an option preserves labels on historical stock."""
+
+    __tablename__ = "stock_options"
+    __table_args__ = (
+        CheckConstraint("kind IN ('audience', 'category', 'fabric')", name="stock_options_kind_check"),
+        CheckConstraint("kind = 'category' OR audience_id IS NULL", name="stock_options_scope_check"),
+        Index("stock_options_name_key", "kind", text("coalesce(audience_id, 0)"), text("lower(name_en)"), unique=True),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(String(20))
+    name_en: Mapped[str] = mapped_column(String(80))
+    name_te: Mapped[str | None] = mapped_column(String(80))
+    audience_id: Mapped[int | None] = mapped_column(ForeignKey("stock_options.id"))
+    active: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))
+    sort: Mapped[int] = mapped_column(Integer, server_default="0")
+
+
 class Model(Base):
     """One design, e.g. PUMA F 192 narrow fit joggers."""
 
@@ -46,12 +66,16 @@ class Model(Base):
         # One code per brand (case-insensitive); models without a code are allowed.
         Index("models_brand_code_key", "brand_id", text("upper(code)"), unique=True, postgresql_where=text("code IS NOT NULL")),
         Index("models_brand_id_idx", "brand_id"),
+        Index("models_audience_id_idx", "audience_id"),
+        Index("models_category_id_idx", "category_id"),
         CheckConstraint("price IS NULL OR price >= 0", name="models_price_check"),
         CheckConstraint("low_stock_threshold >= 0", name="models_threshold_check"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    brand_id: Mapped[int] = mapped_column(ForeignKey("brands.id"))
+    brand_id: Mapped[int | None] = mapped_column(ForeignKey("brands.id"))
+    audience_id: Mapped[int | None] = mapped_column(ForeignKey("stock_options.id"))
+    category_id: Mapped[int | None] = mapped_column(ForeignKey("stock_options.id"))
     code: Mapped[str | None] = mapped_column(String(40))
     title_en: Mapped[str] = mapped_column(String(120))
     title_te: Mapped[str | None] = mapped_column(String(120))
@@ -63,7 +87,9 @@ class Model(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
-    brand: Mapped[Brand] = relationship(lazy="joined")
+    brand: Mapped[Brand | None] = relationship(lazy="joined")
+    audience: Mapped[StockOption | None] = relationship(foreign_keys=[audience_id], lazy="joined")
+    category: Mapped[StockOption | None] = relationship(foreign_keys=[category_id], lazy="joined")
     colours: Mapped[list["Colour"]] = relationship(
         back_populates="model", order_by="Colour.sort", cascade="all, delete-orphan", lazy="selectin"
     )
@@ -146,6 +172,6 @@ class Photo(Base):
     height: Mapped[int] = mapped_column(Integer)
     bytes: Mapped[int] = mapped_column(Integer)
     sort: Mapped[int] = mapped_column(Integer, server_default="0")
-    source_collage_id: Mapped[int | None] = mapped_column(Integer)  # set by the collage split (phase 5)
+    source_collage_id: Mapped[int | None] = mapped_column(Integer)  # source Upload.id; retained when the collage is split
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

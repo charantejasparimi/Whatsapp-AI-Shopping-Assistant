@@ -5,6 +5,7 @@ import { ActivityIndicator, Modal, Platform, Pressable, StyleSheet, View } from 
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 
+import { request } from '@/lib/api';
 import { useRemovePhoto, useUploadPhotos } from '@/lib/photos';
 import { colourName, type Colour, type Photo } from '@/lib/stock';
 import { colors } from '@/theme';
@@ -22,6 +23,7 @@ export function ColourPhotos({ modelId, colour }: { modelId: number; colour: Col
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [viewing, setViewing] = useState<{ photo: Photo; n: number } | null>(null);
+  const [originalUri, setOriginalUri] = useState<string | null>(null);
   const [removed, setRemoved] = useState<number | null>(null);
   const count = colour.photos.length;
 
@@ -64,7 +66,7 @@ export function ColourPhotos({ modelId, colour }: { modelId: number; colour: Col
             key={p.id}
             accessibilityRole="imagebutton"
             accessibilityLabel={t('stock.photoOf', { colour: name, n: i + 1 })}
-            onPress={() => setViewing({ photo: p, n: i + 1 })}
+            onPress={() => { setOriginalUri(null); setViewing({ photo: p, n: i + 1 }); }}
             style={styles.cell}>
             <Image source={{ uri: p.thumb_url, cacheKey: `thumb-${p.id}` }} style={styles.img} contentFit="cover" transition={150} />
           </Pressable>
@@ -154,9 +156,15 @@ export function ColourPhotos({ modelId, colour }: { modelId: number; colour: Col
               </Txt>
             </Pressable>
           </View>
+          {viewing?.photo.source_collage_id && !originalUri ? (
+            <Pressable accessibilityRole="button" style={styles.viewerBtn} onPress={() => {
+              void request<{ url: string }>(`/collages/sources/${viewing.photo.source_collage_id}`)
+                .then((r) => setOriginalUri(r.url)).catch(() => { setViewing(null); setError(t('common.networkError')); });
+            }}><Txt weight={700} style={{ color: '#fff' }}>{t('collage.original')}</Txt></Pressable>
+          ) : null}
           {viewing ? (
             <Image
-              source={{ uri: viewing.photo.url, cacheKey: `photo-${viewing.photo.id}` }}
+              source={{ uri: originalUri ?? viewing.photo.url, cacheKey: originalUri ? `original-${viewing.photo.source_collage_id}` : `photo-${viewing.photo.id}` }}
               placeholder={{ uri: viewing.photo.thumb_url, cacheKey: `thumb-${viewing.photo.id}` }}
               style={{ flex: 1 }}
               contentFit="contain"

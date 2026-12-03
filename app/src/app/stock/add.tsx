@@ -13,7 +13,7 @@ export default function AddStock() {
   const { t } = useTranslation();
   const options: { key: 'a' | 'b' | 'c'; href: Href | null; best?: boolean }[] = [
     { key: 'a', href: '/stock/new', best: true },
-    { key: 'b', href: null }, // collage split arrives in the next phase
+    { key: 'b', href: '/stock/new?collage=1' },
     { key: 'c', href: '/stock/new?paste=1' },
   ];
 
