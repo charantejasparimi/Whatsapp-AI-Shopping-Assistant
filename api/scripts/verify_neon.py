@@ -1,4 +1,4 @@
-"""End-to-end check of each Neon service through the running API.
+"""End-to-end check of each backing service (Neon, Groq) through the running API.
 
 Start the API first (`npm run dev:api` from the repo root), then run `npm run verify`.
 Prints PASS/FAIL per service and exits non-zero if any fail. Never prints secrets.
@@ -13,7 +13,7 @@ BASE = os.environ.get("VERIFY_API_URL", "http://localhost:8000")
 CHECKS = [
     ("Postgres", "GET", "/health"),
     ("Object Storage", "POST", "/checks/storage"),
-    ("AI Gateway", "POST", "/checks/ai"),
+    ("Groq AI", "POST", "/checks/ai"),
 ]
 
 

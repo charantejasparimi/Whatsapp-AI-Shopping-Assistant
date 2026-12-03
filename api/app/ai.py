@@ -1,22 +1,15 @@
-"""Neon AI Gateway via its OpenAI-compatible chat completions endpoint.
-
-No provider keys: the gateway takes the branch-scoped Neon token.
-"""
+"""Groq for every AI feature. The key stays on the server; the app never sees it."""
 
 from functools import lru_cache
 
-from openai import AsyncOpenAI
+from groq import AsyncGroq
 
 from app.config import get_settings
 
 
 @lru_cache
-def get_ai() -> AsyncOpenAI:
-    s = get_settings()
-    if not (s.neon_ai_gateway_token and s.neon_ai_gateway_base_url):
-        raise RuntimeError("AI Gateway is not configured: run `neon deploy` to pull its token")
-    return AsyncOpenAI(
-        api_key=s.neon_ai_gateway_token,
-        base_url=f"{s.neon_ai_gateway_base_url.rstrip('/')}/v1",
-        timeout=60,
-    )
+def get_ai() -> AsyncGroq:
+    key = get_settings().groq_api_key
+    if not key:
+        raise RuntimeError("GROQ_API_KEY is not set")
+    return AsyncGroq(api_key=key, timeout=60, max_retries=2)

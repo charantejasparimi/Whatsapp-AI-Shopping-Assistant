@@ -6,7 +6,8 @@ export default defineConfig({
     realtime: true,
   },
   auth: false,
-  aiGateway: true,
+  // AI runs on Groq (GROQ_API_KEY), not the Neon AI Gateway.
+  aiGateway: false,
   buckets: {
     // "private" is the default; use "public_read" for anonymous reads
     uploads: { access: "private" },

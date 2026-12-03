@@ -29,10 +29,12 @@ class Settings(BaseSettings):
     aws_region: str = "us-east-2"
     neon_storage_bucket: str = "uploads"
 
-    # Neon AI Gateway (OpenAI-compatible chat completions at <base>/v1).
-    neon_ai_gateway_token: str | None = None
-    neon_ai_gateway_base_url: str | None = None
-    ai_model: str = "gpt-5-mini"
+    # Groq. Text: WhatsApp post parsing and English/Telugu translation.
+    # Vision: collage split. Speech: Telugu voice notes.
+    groq_api_key: str | None = None
+    ai_model: str = "openai/gpt-oss-120b"
+    ai_vision_model: str = "qwen/qwen3.8-27b"
+    ai_speech_model: str = "whisper-large-v3"
 
     # "production" hides the /checks endpoints used to prove each service works.
     app_env: str = "development"

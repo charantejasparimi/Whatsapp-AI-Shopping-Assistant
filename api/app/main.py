@@ -72,7 +72,7 @@ if settings.app_env != "production":
 
     @app.post("/checks/ai")
     async def check_ai():
-        """One tiny completion through the Neon AI Gateway."""
+        """One tiny completion through Groq."""
         from app.ai import get_ai
 
         try:
