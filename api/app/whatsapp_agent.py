@@ -180,6 +180,10 @@ async def history(contact_id: int, db: Db, response: Response):
     if session and state != "human" and not expired:
         language = load_state(session.context).language
     products = await message_products(db, messages)
+    # Read everything before rollback: rollback expires loaded rows, and reloading them
+    # lazily outside an awaited query fails under asyncio.
+    agent_enabled = bool(config and config.enabled)
+    contact_enabled = bool(contact.enabled)
     await db.rollback()
     return {
         "messages": [history_message(m) for m in messages],
@@ -187,8 +191,8 @@ async def history(contact_id: int, db: Db, response: Response):
         "state": state,
         "expired": expired,
         "language": language,
-        "agent_enabled": bool(config and config.enabled),
-        "contact_enabled": bool(contact.enabled),
+        "agent_enabled": agent_enabled,
+        "contact_enabled": contact_enabled,
         "history_available": bool(messages),
     }
 

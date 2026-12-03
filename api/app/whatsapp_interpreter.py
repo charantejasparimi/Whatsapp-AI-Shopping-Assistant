@@ -6,13 +6,14 @@ from catalogue facts. `sanitize()` then enforces the semantics the model cannot 
 See docs/whatsapp-agent/v2-implementation-plan.md section 3.I.
 """
 
+import asyncio
 import json
 import re
 import time
 from dataclasses import asdict
 from typing import Any, get_args
 
-from groq import APIConnectionError, APIError, APITimeoutError, BadRequestError
+from groq import APIConnectionError, APIError, APITimeoutError, BadRequestError, RateLimitError
 from pydantic import ValidationError
 
 from app.config import get_settings
@@ -237,8 +238,37 @@ def _error_code(exc: BaseException) -> str:
     return "provider"
 
 
-async def groq_interpret(req: InterpretRequest, client: Any = None) -> InterpretResult:
-    """Never raises. `client` is an AsyncGroq-like object (injectable for tests)."""
+def _retry_after(exc: BaseException) -> float | None:
+    """Seconds Groq asks us to wait after a 429, from retry-after or x-ratelimit-reset-tokens."""
+    headers = getattr(getattr(exc, "response", None), "headers", None) or {}
+    raw = headers.get("retry-after") or headers.get("x-ratelimit-reset-tokens") or ""
+    m = re.fullmatch(r"\s*(?:(\d+)m)?([\d.]+)?s?\s*", str(raw))
+    if not m or not (m.group(1) or m.group(2)):
+        return None
+    return int(m.group(1) or 0) * 60 + float(m.group(2) or 0)
+
+
+async def _create_paced(client: Any, req: InterpretRequest, *, fallback: bool, max_wait: float):
+    """Groq's free plan allows few tokens per minute. On a rate limit, wait as long as Groq asks
+    (in total at most `max_wait` seconds) and try again, instead of failing the customer's turn."""
+    waited = 0.0
+    while True:
+        try:
+            return await _create(client, req, fallback=fallback)
+        except RateLimitError as exc:
+            wait = _retry_after(exc)
+            wait = 2.0 if wait is None else min(max(wait, 0.5), 60.0)
+            if waited + wait > max_wait:
+                raise
+            await asyncio.sleep(wait)
+            waited += wait
+
+
+async def groq_interpret(
+    req: InterpretRequest, client: Any = None, *, rate_limit_wait: float = 12.0
+) -> InterpretResult:
+    """Never raises. `client` is an AsyncGroq-like object (injectable for tests).
+    `rate_limit_wait`: total seconds to wait out Groq rate limits before giving up."""
     start = time.perf_counter()
 
     def done(action: TurnAction | None, error: str | None) -> InterpretResult:
@@ -250,14 +280,16 @@ async def groq_interpret(req: InterpretRequest, client: Any = None) -> Interpret
         if client is None:
             return done(None, "no_key")
         try:
-            response = await _create(client, req, fallback=False)
+            response = await _create_paced(client, req, fallback=False, max_wait=rate_limit_wait)
         except BadRequestError as exc:
             if not _SCHEMA_ERROR.search(str(exc)):
                 return done(None, "provider")
-            response = await _create(client, req, fallback=True)
+            response = await _create_paced(client, req, fallback=True, max_wait=rate_limit_wait)
         content = response.choices[0].message.content if response.choices else None
         action, error = _parse(content)
         return done(action, error)
+    except RateLimitError:
+        return done(None, "rate_limited")
     except (APITimeoutError, TimeoutError) as exc:
         return done(None, _error_code(exc))
     except (APIConnectionError, APIError) as exc:

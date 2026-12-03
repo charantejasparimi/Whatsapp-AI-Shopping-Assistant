@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ComponentRef } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 
 import { ApiError } from '@/lib/api';
@@ -114,6 +114,14 @@ export function Simulator({ ownerKey, onNeedKey }: { ownerKey: string; onNeedKey
       </Pressable>
       <View style={styles.inputRow}>
         <TextInput value={text} onChangeText={setText} multiline maxLength={1000} placeholder={t('chats.composer')} accessibilityLabel={t('chats.composer')}
+          // Web keyboards: Enter sends, Shift+Enter adds a line (phones use the Send button).
+          onKeyPress={(e) => {
+            const ev = e.nativeEvent as unknown as { key: string; shiftKey?: boolean };
+            if (Platform.OS === 'web' && ev.key === 'Enter' && !ev.shiftKey) {
+              (e as unknown as { preventDefault: () => void }).preventDefault();
+              if (text.trim() && !pending) void send();
+            }
+          }}
           placeholderTextColor={colors.muted} style={[styles.input, { fontFamily: fontFamily(i18n.language, 400) }]} />
         <Pressable accessibilityRole="button" accessibilityState={{ disabled: !text.trim() || !!pending }} disabled={!text.trim() || !!pending} onPress={() => void send()}
           style={[styles.send, (!text.trim() || !!pending) && { opacity: 0.5 }]}>

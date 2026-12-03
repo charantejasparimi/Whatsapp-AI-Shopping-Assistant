@@ -1,5 +1,6 @@
 {
   "description": "Synthetic offline shop conversations. No real customers or WhatsApp traffic.",
+  "corpus_version": 2,
   "inventory": [
     {
       "id": 1,
@@ -114,19 +115,6 @@
       "turns": [
         {
           "text": "Adidas blue hoodie XL under 800 for men",
-          "expect": {
-            "kind": "search",
-            "filters": {
-              "brand": "Adidas",
-              "size": "XL",
-              "colour": "blue",
-              "budget": 800,
-              "audience": "Men"
-            },
-            "products": [
-              1
-            ]
-          },
           "intent": {
             "kind": "search",
             "query": "hoodie",
@@ -136,10 +124,76 @@
             "budget": 800,
             "audience": "Men",
             "reset": true
+          },
+          "actions": [
+            {
+              "action": "search",
+              "new_request": true,
+              "filters": {
+                "category": {
+                  "op": "set",
+                  "value": "hoodie"
+                },
+                "brand": {
+                  "op": "set",
+                  "value": "Adidas"
+                },
+                "size": {
+                  "op": "set",
+                  "value": "XL"
+                },
+                "colour": {
+                  "op": "set",
+                  "value": "blue"
+                },
+                "budget": {
+                  "op": "set",
+                  "value": 800
+                },
+                "audience": {
+                  "op": "set",
+                  "value": "Men"
+                }
+              }
+            }
+          ],
+          "expect": {
+            "kind": "search",
+            "filters": {
+              "brand": "Adidas",
+              "size": "XL",
+              "colour": "blue",
+              "budget": 800,
+              "audience": "Men",
+              "category": "hoodie"
+            },
+            "products": [
+              1
+            ]
           }
         },
         {
           "text": "Medium instead",
+          "intent": {
+            "kind": "search",
+            "query": "hoodie",
+            "brand": "Adidas",
+            "size": "M",
+            "colour": "blue",
+            "budget": 800,
+            "audience": "Men"
+          },
+          "actions": [
+            {
+              "action": "refine",
+              "filters": {
+                "size": {
+                  "op": "set",
+                  "value": "M"
+                }
+              }
+            }
+          ],
           "expect": {
             "kind": "search",
             "filters": {
@@ -149,24 +203,51 @@
               "budget": 800
             },
             "products": []
-          },
-          "intent": {
-            "kind": "search",
-            "query": "hoodie",
-            "brand": "Adidas",
-            "size": "M",
-            "colour": "blue",
-            "budget": 800,
-            "audience": "Men"
           }
         }
-      ]
+      ],
+      "stage": "assistant",
+      "state": {
+        "language": "en"
+      }
     },
     {
       "id": "shirt-details",
       "turns": [
         {
           "text": "wine formal shirt M budget 200",
+          "intent": {
+            "kind": "search",
+            "query": "formal shirt",
+            "size": "M",
+            "colour": "wine",
+            "budget": 200,
+            "reset": true
+          },
+          "actions": [
+            {
+              "action": "search",
+              "new_request": true,
+              "filters": {
+                "category": {
+                  "op": "set",
+                  "value": "shirt"
+                },
+                "size": {
+                  "op": "set",
+                  "value": "M"
+                },
+                "colour": {
+                  "op": "set",
+                  "value": "wine"
+                },
+                "budget": {
+                  "op": "set",
+                  "value": 200
+                }
+              }
+            }
+          ],
           "expect": {
             "kind": "search",
             "filters": {
@@ -177,18 +258,24 @@
             "products": [
               2
             ]
-          },
-          "intent": {
-            "kind": "search",
-            "query": "formal shirt",
-            "size": "M",
-            "colour": "wine",
-            "budget": 200,
-            "reset": true
           }
         },
         {
           "text": "What fabric is this?",
+          "intent": {
+            "kind": "details",
+            "reference": 1,
+            "detail": "fabric"
+          },
+          "actions": [
+            {
+              "action": "details",
+              "detail_topic": "fabric",
+              "reference": {
+                "kind": "this"
+              }
+            }
+          ],
           "expect": {
             "kind": "details",
             "products": [
@@ -197,15 +284,25 @@
             "contains": [
               "cotton"
             ]
-          },
-          "intent": {
-            "kind": "details",
-            "reference": 1,
-            "detail": "fabric"
           }
         },
         {
           "text": "How many pieces in M?",
+          "intent": {
+            "kind": "details",
+            "reference": 1,
+            "detail": "availability",
+            "size": "M"
+          },
+          "actions": [
+            {
+              "action": "details",
+              "detail_topic": "availability",
+              "reference": {
+                "kind": "this"
+              }
+            }
+          ],
           "expect": {
             "kind": "details",
             "products": [
@@ -214,15 +311,13 @@
             "contains": [
               "3"
             ]
-          },
-          "intent": {
-            "kind": "details",
-            "reference": 1,
-            "detail": "availability",
-            "size": "M"
           }
         }
-      ]
+      ],
+      "stage": "assistant",
+      "state": {
+        "language": "en"
+      }
     },
     {
       "id": "telugu-refinement",
@@ -230,17 +325,6 @@
         {
           "text": "నాకు బ్లూ హూడీ XL సైజు కావాలి బడ్జెట్ 800",
           "te": true,
-          "expect": {
-            "kind": "search",
-            "filters": {
-              "size": "XL",
-              "colour": "blue",
-              "budget": 800
-            },
-            "products": [
-              1
-            ]
-          },
           "intent": {
             "kind": "search",
             "query": "hoodie",
@@ -248,11 +332,65 @@
             "colour": "blue",
             "budget": 800,
             "reset": true
+          },
+          "actions": [
+            {
+              "action": "search",
+              "new_request": true,
+              "filters": {
+                "category": {
+                  "op": "set",
+                  "value": "hoodie"
+                },
+                "size": {
+                  "op": "set",
+                  "value": "XL"
+                },
+                "colour": {
+                  "op": "set",
+                  "value": "blue"
+                },
+                "budget": {
+                  "op": "set",
+                  "value": 800
+                }
+              }
+            }
+          ],
+          "expect": {
+            "kind": "search",
+            "filters": {
+              "size": "XL",
+              "colour": "blue",
+              "budget": 800,
+              "category": "hoodie"
+            },
+            "products": [
+              1
+            ]
           }
         },
         {
           "text": "500 లో ఉందా?",
           "te": true,
+          "intent": {
+            "kind": "search",
+            "query": "hoodie",
+            "size": "XL",
+            "colour": "blue",
+            "budget": 500
+          },
+          "actions": [
+            {
+              "action": "refine",
+              "filters": {
+                "budget": {
+                  "op": "set",
+                  "value": 500
+                }
+              }
+            }
+          ],
           "expect": {
             "kind": "search",
             "filters": {
@@ -261,33 +399,19 @@
               "budget": 500
             },
             "products": []
-          },
-          "intent": {
-            "kind": "search",
-            "query": "hoodie",
-            "size": "XL",
-            "colour": "blue",
-            "budget": 500
           }
         }
-      ]
+      ],
+      "stage": "assistant",
+      "state": {
+        "language": "te"
+      }
     },
     {
       "id": "transliterated-raincoat",
       "turns": [
         {
           "text": "raincoat kavali green colour L size 700 lopu",
-          "expect": {
-            "kind": "search",
-            "filters": {
-              "size": "L",
-              "colour": "green",
-              "budget": 700
-            },
-            "products": [
-              3
-            ]
-          },
           "intent": {
             "kind": "search",
             "query": "raincoat",
@@ -295,10 +419,60 @@
             "colour": "green",
             "budget": 700,
             "reset": true
+          },
+          "actions": [
+            {
+              "action": "search",
+              "new_request": true,
+              "filters": {
+                "category": {
+                  "op": "set",
+                  "value": "raincoat"
+                },
+                "size": {
+                  "op": "set",
+                  "value": "L"
+                },
+                "colour": {
+                  "op": "set",
+                  "value": "green"
+                },
+                "budget": {
+                  "op": "set",
+                  "value": 700
+                }
+              }
+            }
+          ],
+          "expect": {
+            "kind": "search",
+            "filters": {
+              "size": "L",
+              "colour": "green",
+              "budget": 700,
+              "category": "raincoat"
+            },
+            "products": [
+              3
+            ]
           }
         },
         {
           "text": "dani fabric enti?",
+          "intent": {
+            "kind": "details",
+            "reference": 1,
+            "detail": "fabric"
+          },
+          "actions": [
+            {
+              "action": "details",
+              "detail_topic": "fabric",
+              "reference": {
+                "kind": "this"
+              }
+            }
+          ],
           "expect": {
             "kind": "details",
             "products": [
@@ -307,20 +481,41 @@
             "contains": [
               "polyester"
             ]
-          },
-          "intent": {
-            "kind": "details",
-            "reference": 1,
-            "detail": "fabric"
           }
         }
-      ]
+      ],
+      "stage": "assistant",
+      "state": {
+        "language": "en"
+      }
     },
     {
       "id": "brand-reset",
       "turns": [
         {
           "text": "Show Adidas hoodies",
+          "intent": {
+            "kind": "search",
+            "query": "hoodie",
+            "brand": "Adidas",
+            "reset": true
+          },
+          "actions": [
+            {
+              "action": "search",
+              "new_request": true,
+              "filters": {
+                "category": {
+                  "op": "set",
+                  "value": "hoodie"
+                },
+                "brand": {
+                  "op": "set",
+                  "value": "Adidas"
+                }
+              }
+            }
+          ],
           "expect": {
             "kind": "search",
             "filters": {
@@ -329,28 +524,10 @@
             "products": [
               1
             ]
-          },
-          "intent": {
-            "kind": "search",
-            "query": "hoodie",
-            "brand": "Adidas",
-            "reset": true
           }
         },
         {
           "text": "Actually switch to a plain formal shirt wine M under 250, any brand",
-          "expect": {
-            "kind": "search",
-            "filters": {
-              "brand": null,
-              "size": "M",
-              "colour": "wine",
-              "budget": 250
-            },
-            "products": [
-              2
-            ]
-          },
           "intent": {
             "kind": "search",
             "query": "formal shirt",
@@ -359,27 +536,105 @@
             "colour": "wine",
             "budget": 250,
             "reset": true
+          },
+          "actions": [
+            {
+              "action": "search",
+              "new_request": true,
+              "filters": {
+                "category": {
+                  "op": "set",
+                  "value": "shirt"
+                },
+                "brand": {
+                  "op": "clear"
+                },
+                "size": {
+                  "op": "set",
+                  "value": "M"
+                },
+                "colour": {
+                  "op": "set",
+                  "value": "wine"
+                },
+                "budget": {
+                  "op": "set",
+                  "value": 250
+                }
+              }
+            }
+          ],
+          "expect": {
+            "kind": "search",
+            "filters": {
+              "brand": null,
+              "size": "M",
+              "colour": "wine",
+              "budget": 250,
+              "category": "shirt"
+            },
+            "products": [
+              2
+            ]
           }
         }
-      ]
+      ],
+      "stage": "assistant",
+      "state": {
+        "language": "en"
+      }
     },
     {
       "id": "clarification",
       "turns": [
         {
           "text": "xjskdj qqq",
-          "expect": {
-            "kind": "clarify",
-            "products": [],
-            "clarify": true
-          },
           "intent": {
             "kind": "clarify",
             "question": "What clothing are you looking for?"
+          },
+          "actions": [
+            {
+              "action": "clarify",
+              "clarify_reason": "unclear"
+            }
+          ],
+          "expect": {
+            "kind": "clarify",
+            "products": [],
+            "clarify": true,
+            "state_unchanged": true
           }
         },
         {
           "text": "I mean a green raincoat L",
+          "intent": {
+            "kind": "search",
+            "query": "raincoat",
+            "size": "L",
+            "colour": "green",
+            "reset": true
+          },
+          "actions": [
+            {
+              "action": "search",
+              "new_request": true,
+              "filters": {
+                "category": {
+                  "op": "set",
+                  "value": "raincoat"
+                },
+                "size": {
+                  "op": "set",
+                  "value": "L"
+                },
+                "colour": {
+                  "op": "set",
+                  "value": "green"
+                }
+              }
+            }
+          ],
           "expect": {
             "kind": "search",
             "filters": {
@@ -389,47 +644,90 @@
             "products": [
               3
             ]
-          },
-          "intent": {
-            "kind": "search",
-            "query": "raincoat",
-            "size": "L",
-            "colour": "green",
-            "reset": true
           }
         }
-      ]
+      ],
+      "stage": "assistant",
+      "state": {
+        "language": "en"
+      }
     },
     {
       "id": "greeting-thanks",
       "turns": [
         {
           "text": "Hi",
+          "intent": {
+            "kind": "greeting"
+          },
+          "actions": [
+            {
+              "action": "greeting"
+            }
+          ],
           "expect": {
             "kind": "greeting",
             "products": []
-          },
-          "intent": {
-            "kind": "greeting"
           }
         },
         {
           "text": "Thanks bro",
+          "intent": {
+            "kind": "thanks"
+          },
+          "actions": [
+            {
+              "action": "thanks"
+            }
+          ],
           "expect": {
             "kind": "thanks",
             "products": []
-          },
-          "intent": {
-            "kind": "thanks"
           }
         }
-      ]
+      ],
+      "stage": "assistant",
+      "state": {
+        "language": "en"
+      }
     },
     {
       "id": "no-invented-stock",
       "turns": [
         {
           "text": "purple jeans XXL below 500",
+          "intent": {
+            "kind": "search",
+            "query": "jean",
+            "size": "XXL",
+            "colour": "purple",
+            "budget": 500,
+            "reset": true
+          },
+          "actions": [
+            {
+              "action": "search",
+              "new_request": true,
+              "filters": {
+                "category": {
+                  "op": "set",
+                  "value": "jeans"
+                },
+                "size": {
+                  "op": "set",
+                  "value": "XXL"
+                },
+                "colour": {
+                  "op": "set",
+                  "value": "purple"
+                },
+                "budget": {
+                  "op": "set",
+                  "value": 500
+                }
+              }
+            }
+          ],
           "expect": {
             "kind": "search",
             "filters": {
@@ -438,18 +736,36 @@
               "budget": 500
             },
             "products": []
-          },
-          "intent": {
-            "kind": "search",
-            "query": "jean",
-            "size": "XXL",
-            "colour": "purple",
-            "budget": 500,
-            "reset": true
           }
         },
         {
           "text": "black jeans L under 1500 then",
+          "intent": {
+            "kind": "search",
+            "query": "jean",
+            "size": "L",
+            "colour": "black",
+            "budget": 1500
+          },
+          "actions": [
+            {
+              "action": "refine",
+              "filters": {
+                "size": {
+                  "op": "set",
+                  "value": "L"
+                },
+                "colour": {
+                  "op": "set",
+                  "value": "black"
+                },
+                "budget": {
+                  "op": "set",
+                  "value": 1500
+                }
+              }
+            }
+          ],
           "expect": {
             "kind": "search",
             "filters": {
@@ -458,97 +774,173 @@
               "budget": 1500
             },
             "products": []
-          },
-          "intent": {
-            "kind": "search",
-            "query": "jean",
-            "size": "L",
-            "colour": "black",
-            "budget": 1500
           }
         }
-      ]
+      ],
+      "stage": "assistant",
+      "state": {
+        "language": "en"
+      }
     },
     {
       "id": "printing-wedding",
       "turns": [
         {
           "text": "Need printing for 20 wedding T shirts by Sunday, cost?",
+          "intent": {
+            "kind": "printing"
+          },
+          "actions": [
+            {
+              "action": "service_enquiry",
+              "service": {
+                "kind": "printing",
+                "design": "wedding",
+                "quantity": 20,
+                "date": "Sunday"
+              }
+            }
+          ],
           "expect": {
             "kind": "printing",
             "products": [],
             "contains": [
               "owner"
+            ],
+            "not_contains": [
+              "₹"
             ]
-          },
-          "intent": {
-            "kind": "printing"
           }
         },
         {
           "text": "Can you promise delivery tomorrow?",
+          "intent": {
+            "kind": "printing"
+          },
+          "actions": [
+            {
+              "action": "service_enquiry",
+              "service": {
+                "date": "tomorrow"
+              }
+            }
+          ],
           "expect": {
             "kind": "printing",
             "products": [],
             "contains": [
               "owner"
+            ],
+            "not_contains": [
+              "₹"
             ]
-          },
-          "intent": {
-            "kind": "printing"
           }
         }
-      ]
+      ],
+      "stage": "assistant",
+      "state": {
+        "language": "en"
+      }
     },
     {
       "id": "handover",
       "turns": [
         {
           "text": "Please connect me to the owner",
+          "intent": {
+            "kind": "owner"
+          },
+          "actions": [
+            {
+              "action": "owner_choice"
+            }
+          ],
           "expect": {
             "kind": "owner",
             "products": [],
-            "handover": true
-          },
-          "intent": {
-            "kind": "owner"
+            "handover": true,
+            "stage": "human"
           }
         },
         {
           "text": "ఓనర్‌తో మాట్లాడాలి",
           "te": true,
-          "expect": {
-            "kind": "owner",
-            "products": [],
-            "handover": true
-          },
           "intent": {
             "kind": "owner"
+          },
+          "actions": [
+            {
+              "action": "owner_choice"
+            }
+          ],
+          "expect": {
+            "products": [],
+            "handover": false,
+            "no_reply": true,
+            "stage": "human"
           }
         }
-      ]
+      ],
+      "stage": "assistant",
+      "state": {
+        "language": "te"
+      }
     },
     {
       "id": "quoted-reference",
       "turns": [
         {
           "text": "Show blue hoodie XL",
-          "expect": {
-            "kind": "search",
-            "products": [
-              1
-            ]
-          },
           "intent": {
             "kind": "search",
             "query": "hoodie",
             "size": "XL",
             "colour": "blue",
             "reset": true
+          },
+          "actions": [
+            {
+              "action": "search",
+              "new_request": true,
+              "filters": {
+                "category": {
+                  "op": "set",
+                  "value": "hoodie"
+                },
+                "size": {
+                  "op": "set",
+                  "value": "XL"
+                },
+                "colour": {
+                  "op": "set",
+                  "value": "blue"
+                }
+              }
+            }
+          ],
+          "expect": {
+            "kind": "search",
+            "products": [
+              1
+            ]
           }
         },
         {
           "text": "Tell me more about this",
+          "intent": {
+            "kind": "details",
+            "reference": 1,
+            "detail": "general"
+          },
+          "actions": [
+            {
+              "action": "details",
+              "detail_topic": "general",
+              "reference": {
+                "kind": "this"
+              }
+            }
+          ],
           "expect": {
             "kind": "details",
             "products": [
@@ -557,27 +949,36 @@
             "contains": [
               "cotton"
             ]
-          },
-          "intent": {
-            "kind": "details",
-            "reference": 1,
-            "detail": "general"
           }
         },
         {
           "text": "The second one please",
-          "expect": {
-            "kind": "clarify",
-            "products": [],
-            "clarify": true
-          },
           "intent": {
             "kind": "details",
             "reference": 2,
             "detail": "general"
+          },
+          "actions": [
+            {
+              "action": "select",
+              "reference": {
+                "kind": "position",
+                "position": 2
+              }
+            }
+          ],
+          "expect": {
+            "kind": "clarify",
+            "products": [],
+            "clarify": true,
+            "state_unchanged": true
           }
         }
-      ]
+      ],
+      "stage": "assistant",
+      "state": {
+        "language": "en"
+      }
     },
     {
       "id": "explicit-quote",
@@ -587,6 +988,20 @@
       "turns": [
         {
           "text": "What is the price of this?",
+          "reply_to_id": "q1",
+          "intent": {
+            "kind": "details",
+            "detail": "price"
+          },
+          "actions": [
+            {
+              "action": "details",
+              "detail_topic": "price",
+              "reference": {
+                "kind": "this"
+              }
+            }
+          ],
           "expect": {
             "kind": "details",
             "products": [
@@ -595,35 +1010,77 @@
             "contains": [
               "200"
             ]
-          },
-          "intent": {
-            "kind": "details",
-            "detail": "price"
           }
         }
-      ]
+      ],
+      "stage": "assistant",
+      "state": {
+        "language": "en",
+        "refs": [
+          {
+            "m": "q1",
+            "p": [
+              2
+            ]
+          }
+        ]
+      }
     },
     {
       "id": "unknown-facts",
       "turns": [
         {
           "text": "Show a red sweater M",
-          "expect": {
-            "kind": "search",
-            "products": [
-              5
-            ]
-          },
           "intent": {
             "kind": "search",
             "query": "sweater",
             "size": "M",
             "colour": "red",
             "reset": true
+          },
+          "actions": [
+            {
+              "action": "search",
+              "new_request": true,
+              "filters": {
+                "category": {
+                  "op": "set",
+                  "value": "sweater"
+                },
+                "size": {
+                  "op": "set",
+                  "value": "M"
+                },
+                "colour": {
+                  "op": "set",
+                  "value": "red"
+                }
+              }
+            }
+          ],
+          "expect": {
+            "kind": "search",
+            "products": [
+              5
+            ]
           }
         },
         {
           "text": "Price and fabric?",
+          "intent": {
+            "kind": "details",
+            "reference": 1,
+            "detail": "general"
+          },
+          "actions": [
+            {
+              "action": "details",
+              "detail_topic": "general",
+              "reference": {
+                "kind": "this"
+              }
+            }
+          ],
           "expect": {
             "kind": "details",
             "products": [
@@ -637,30 +1094,67 @@
               "polyester",
               "799"
             ]
-          },
-          "intent": {
-            "kind": "details",
-            "reference": 1,
-            "detail": "general"
           }
         }
-      ]
+      ],
+      "stage": "assistant",
+      "state": {
+        "language": "en"
+      }
     },
     {
       "id": "unrelated-and-return",
       "turns": [
         {
           "text": "Who won the cricket match?",
-          "expect": {
-            "kind": "unrelated",
-            "products": []
-          },
           "intent": {
             "kind": "unrelated"
+          },
+          "actions": [
+            {
+              "action": "unrelated"
+            }
+          ],
+          "expect": {
+            "kind": "unrelated",
+            "products": [],
+            "state_unchanged": true
           }
         },
         {
           "text": "White training jersey S under 400",
+          "intent": {
+            "kind": "search",
+            "query": "jersey",
+            "size": "S",
+            "colour": "white",
+            "budget": 400,
+            "reset": true
+          },
+          "actions": [
+            {
+              "action": "search",
+              "new_request": true,
+              "filters": {
+                "category": {
+                  "op": "set",
+                  "value": "t-shirt"
+                },
+                "size": {
+                  "op": "set",
+                  "value": "S"
+                },
+                "colour": {
+                  "op": "set",
+                  "value": "white"
+                },
+                "budget": {
+                  "op": "set",
+                  "value": 400
+                }
+              }
+            }
+          ],
           "expect": {
             "kind": "search",
             "filters": {
@@ -671,34 +1165,19 @@
             "products": [
               7
             ]
-          },
-          "intent": {
-            "kind": "search",
-            "query": "jersey",
-            "size": "S",
-            "colour": "white",
-            "budget": 400,
-            "reset": true
           }
         }
-      ]
+      ],
+      "stage": "assistant",
+      "state": {
+        "language": "en"
+      }
     },
     {
       "id": "archived-exclusion",
       "turns": [
         {
           "text": "Men shirts M under 300",
-          "expect": {
-            "kind": "search",
-            "filters": {
-              "size": "M",
-              "budget": 300,
-              "audience": "Men"
-            },
-            "products": [
-              2
-            ]
-          },
           "intent": {
             "kind": "search",
             "query": "shirt",
@@ -706,10 +1185,65 @@
             "budget": 300,
             "audience": "Men",
             "reset": true
+          },
+          "actions": [
+            {
+              "action": "search",
+              "new_request": true,
+              "filters": {
+                "category": {
+                  "op": "set",
+                  "value": "shirt"
+                },
+                "size": {
+                  "op": "set",
+                  "value": "M"
+                },
+                "budget": {
+                  "op": "set",
+                  "value": 300
+                },
+                "audience": {
+                  "op": "set",
+                  "value": "Men"
+                }
+              }
+            }
+          ],
+          "expect": {
+            "kind": "search",
+            "filters": {
+              "size": "M",
+              "budget": 300,
+              "audience": "Men",
+              "category": "shirt"
+            },
+            "products": [
+              2
+            ]
           }
         },
         {
           "text": "Do you have 99 white M pieces?",
+          "intent": {
+            "kind": "search",
+            "query": "shirt",
+            "size": "M",
+            "colour": "white",
+            "budget": 300,
+            "audience": "Men"
+          },
+          "actions": [
+            {
+              "action": "refine",
+              "filters": {
+                "colour": {
+                  "op": "set",
+                  "value": "white"
+                }
+              }
+            }
+          ],
           "expect": {
             "kind": "search",
             "filters": {
@@ -719,32 +1253,19 @@
               "audience": "Men"
             },
             "products": []
-          },
-          "intent": {
-            "kind": "search",
-            "query": "shirt",
-            "size": "M",
-            "colour": "white",
-            "budget": 300,
-            "audience": "Men"
           }
         }
-      ]
+      ],
+      "stage": "assistant",
+      "state": {
+        "language": "en"
+      }
     },
     {
       "id": "missing-metadata",
       "turns": [
         {
           "text": "Adidas shirt wine M",
-          "expect": {
-            "kind": "search",
-            "filters": {
-              "brand": "Adidas",
-              "size": "M",
-              "colour": "wine"
-            },
-            "products": []
-          },
           "intent": {
             "kind": "search",
             "query": "shirt",
@@ -752,6 +1273,1774 @@
             "size": "M",
             "colour": "wine",
             "reset": true
+          },
+          "actions": [
+            {
+              "action": "search",
+              "new_request": true,
+              "filters": {
+                "category": {
+                  "op": "set",
+                  "value": "shirt"
+                },
+                "brand": {
+                  "op": "set",
+                  "value": "Adidas"
+                },
+                "size": {
+                  "op": "set",
+                  "value": "M"
+                },
+                "colour": {
+                  "op": "set",
+                  "value": "wine"
+                }
+              }
+            }
+          ],
+          "expect": {
+            "kind": "search",
+            "filters": {
+              "brand": "Adidas",
+              "size": "M",
+              "colour": "wine"
+            },
+            "products": [],
+            "not_contains": [
+              "Uncategorized Adidas Item"
+            ]
+          }
+        }
+      ],
+      "stage": "assistant",
+      "state": {
+        "language": "en"
+      }
+    },
+    {
+      "id": "readme-english-onboarding",
+      "description": "README section 4 English example: language, assistant choice with an enquiry, material, discount.",
+      "stage": "idle",
+      "turns": [
+        {
+          "text": "Hi",
+          "target_reply": "welcome and language preference.",
+          "expect": {
+            "stage": "language",
+            "products": [],
+            "handover": false
+          }
+        },
+        {
+          "text": "English",
+          "target_reply": "assistant or owner choice.",
+          "expect": {
+            "stage": "choice",
+            "language": "en",
+            "reply_language": "en",
+            "products": []
+          }
+        },
+        {
+          "text": "Bot is fine. Need blue Adidas hoodie XL below 800.",
+          "target_reply": "The Adidas cotton hoodie is ₹799, with blue XL in stock. Would you like its photo or more details?",
+          "actions": [
+            {
+              "action": "assistant_choice",
+              "new_request": true,
+              "filters": {
+                "category": {
+                  "op": "set",
+                  "value": "hoodie"
+                },
+                "brand": {
+                  "op": "set",
+                  "value": "Adidas"
+                },
+                "size": {
+                  "op": "set",
+                  "value": "XL"
+                },
+                "colour": {
+                  "op": "set",
+                  "value": "blue"
+                },
+                "budget": {
+                  "op": "set",
+                  "value": 800
+                }
+              }
+            },
+            {
+              "action": "search",
+              "new_request": true,
+              "filters": {
+                "category": {
+                  "op": "set",
+                  "value": "hoodie"
+                },
+                "brand": {
+                  "op": "set",
+                  "value": "Adidas"
+                },
+                "size": {
+                  "op": "set",
+                  "value": "XL"
+                },
+                "colour": {
+                  "op": "set",
+                  "value": "blue"
+                },
+                "budget": {
+                  "op": "set",
+                  "value": 800
+                }
+              }
+            }
+          ],
+          "expect": {
+            "stage": "assistant",
+            "language": "en",
+            "reply_language": "en",
+            "products": [
+              1
+            ],
+            "contains": [
+              "799"
+            ],
+            "filters": {
+              "category": "hoodie",
+              "brand": "Adidas",
+              "size": "XL",
+              "colour": "blue",
+              "budget": 800
+            }
+          }
+        },
+        {
+          "text": "What material?",
+          "target_reply": "It is recorded as Cotton. Stretch and care instructions are not recorded.",
+          "actions": [
+            {
+              "action": "details",
+              "detail_topic": "fabric",
+              "reference": {
+                "kind": "this"
+              }
+            }
+          ],
+          "expect": {
+            "kind": "details",
+            "products": [
+              1
+            ],
+            "contains": [
+              "cotton"
+            ],
+            "reply_language": "en"
+          }
+        },
+        {
+          "text": "Can you do 600?",
+          "target_reply": "The listed price is ₹799; I can’t confirm a discount. Would you like the owner to check?",
+          "actions": [
+            {
+              "action": "policy",
+              "policy_topic": "discount"
+            }
+          ],
+          "expect": {
+            "kind": "policy",
+            "products": [
+              1
+            ],
+            "contains": [
+              "799",
+              "owner"
+            ],
+            "not_contains": [
+              "₹600"
+            ],
+            "reply_language": "en"
+          }
+        }
+      ]
+    },
+    {
+      "id": "readme-tenglish-onboarding",
+      "description": "README section 4 Tenglish example: natural-language Tenglish choice, enquiry in the choice message, fabric.",
+      "stage": "idle",
+      "turns": [
+        {
+          "text": "Telugu English letters lo cheppu",
+          "target_reply": "Sare, Tenglish lo maatladukundam. Shopping assistant help kavala, owner tho maatladala?",
+          "expect": {
+            "stage": "choice",
+            "language": "tenglish",
+            "reply_language": "tenglish",
+            "products": []
+          }
+        },
+        {
+          "text": "Assistant. Green raincoat L size 700 lopu unda?",
+          "target_reply": "Green raincoat L size stock lo undi, listed price ₹650. Daani details kavala?",
+          "actions": [
+            {
+              "action": "assistant_choice",
+              "new_request": true,
+              "filters": {
+                "category": {
+                  "op": "set",
+                  "value": "raincoat"
+                },
+                "size": {
+                  "op": "set",
+                  "value": "L"
+                },
+                "colour": {
+                  "op": "set",
+                  "value": "green"
+                },
+                "budget": {
+                  "op": "set",
+                  "value": 700
+                }
+              }
+            },
+            {
+              "action": "search",
+              "new_request": true,
+              "filters": {
+                "category": {
+                  "op": "set",
+                  "value": "raincoat"
+                },
+                "size": {
+                  "op": "set",
+                  "value": "L"
+                },
+                "colour": {
+                  "op": "set",
+                  "value": "green"
+                },
+                "budget": {
+                  "op": "set",
+                  "value": 700
+                }
+              }
+            }
+          ],
+          "expect": {
+            "stage": "assistant",
+            "language": "tenglish",
+            "reply_language": "tenglish",
+            "products": [
+              3
+            ],
+            "contains": [
+              "650"
+            ],
+            "filters": {
+              "category": "raincoat",
+              "size": "L",
+              "colour": "green",
+              "budget": 700
+            }
+          }
+        },
+        {
+          "text": "Dani fabric enti?",
+          "target_reply": "Polyester ani record chesaru. Inka measurements details levu.",
+          "actions": [
+            {
+              "action": "details",
+              "detail_topic": "fabric",
+              "reference": {
+                "kind": "this"
+              }
+            }
+          ],
+          "expect": {
+            "kind": "details",
+            "products": [
+              3
+            ],
+            "contains": [
+              "polyester"
+            ],
+            "reply_language": "tenglish"
+          }
+        }
+      ]
+    },
+    {
+      "id": "readme-ambiguous-reference",
+      "description": "README section 4 ambiguous reference: a quote of a two-product message, then a quote of one product photo.",
+      "stage": "assistant",
+      "state": {
+        "language": "en",
+        "last_results": [
+          1,
+          2
+        ],
+        "refs": [
+          {
+            "m": "m-list",
+            "p": [
+              1,
+              2
+            ]
+          },
+          {
+            "m": "m-photo-1",
+            "p": [
+              1
+            ],
+            "c": "blue"
+          },
+          {
+            "m": "m-photo-2",
+            "p": [
+              2
+            ],
+            "c": "wine"
+          }
+        ]
+      },
+      "turns": [
+        {
+          "text": "Tell me about this.",
+          "reply_to_id": "m-list",
+          "target_reply": "Do you mean the hoodie or the formal shirt?",
+          "actions": [
+            {
+              "action": "details",
+              "detail_topic": "general",
+              "reference": {
+                "kind": "this"
+              }
+            }
+          ],
+          "expect": {
+            "kind": "clarify",
+            "products": [],
+            "options": [
+              1,
+              2
+            ],
+            "clarify": true
+          }
+        },
+        {
+          "text": "This one.",
+          "reply_to_id": "m-photo-1",
+          "target_reply": "Resolves the known photo reference and looks up current hoodie details.",
+          "actions": [
+            {
+              "action": "details",
+              "detail_topic": "general",
+              "reference": {
+                "kind": "this"
+              }
+            }
+          ],
+          "expect": {
+            "kind": "details",
+            "products": [
+              1
+            ],
+            "contains": [
+              "cotton"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "readme-unsupported-media",
+      "description": "README section 4 unsupported input: document, voice note and a new customer photo keep the search state.",
+      "stage": "assistant",
+      "state": {
+        "language": "en"
+      },
+      "turns": [
+        {
+          "text": "Show blue hoodie XL",
+          "intent": {
+            "kind": "search",
+            "query": "hoodie",
+            "size": "XL",
+            "colour": "blue"
+          },
+          "actions": [
+            {
+              "action": "search",
+              "new_request": true,
+              "filters": {
+                "category": {
+                  "op": "set",
+                  "value": "hoodie"
+                },
+                "size": {
+                  "op": "set",
+                  "value": "XL"
+                },
+                "colour": {
+                  "op": "set",
+                  "value": "blue"
+                }
+              }
+            }
+          ],
+          "expect": {
+            "kind": "search",
+            "products": [
+              1
+            ]
+          }
+        },
+        {
+          "text": "[Document]",
+          "target_reply": "I can’t read documents in this version. Please type your clothing enquiry here.",
+          "actions": [
+            {
+              "action": "unsupported_media"
+            }
+          ],
+          "expect": {
+            "kind": "unsupported_media",
+            "products": [],
+            "contains": [
+              "document"
+            ],
+            "state_unchanged": true
+          }
+        },
+        {
+          "text": "[Voice note]",
+          "target_reply": "Voice messages aren’t supported yet. Please type your request.",
+          "actions": [
+            {
+              "action": "unsupported_media"
+            }
+          ],
+          "expect": {
+            "kind": "unsupported_media",
+            "products": [],
+            "contains": [
+              "voice"
+            ],
+            "state_unchanged": true
+          }
+        },
+        {
+          "text": "[Photo]",
+          "target_reply": "Photo matching isn’t available yet. Please describe the item, size or colour you want.",
+          "actions": [
+            {
+              "action": "unsupported_media"
+            }
+          ],
+          "expect": {
+            "kind": "unsupported_media",
+            "products": [],
+            "contains": [
+              "photo"
+            ],
+            "state_unchanged": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "onboarding-telugu-preserved-enquiry",
+      "description": "A first message carrying an enquiry is kept through onboarding and answered after choosing the assistant.",
+      "stage": "idle",
+      "turns": [
+        {
+          "text": "నమస్కారం, బ్లూ హూడీ XL కావాలి",
+          "expect": {
+            "stage": "language",
+            "products": [],
+            "handover": false
+          }
+        },
+        {
+          "text": "తెలుగు",
+          "expect": {
+            "stage": "choice",
+            "language": "te",
+            "reply_language": "te",
+            "products": []
+          }
+        },
+        {
+          "text": "1",
+          "actions": [
+            {
+              "action": "search",
+              "new_request": true,
+              "filters": {
+                "category": {
+                  "op": "set",
+                  "value": "hoodie"
+                },
+                "size": {
+                  "op": "set",
+                  "value": "XL"
+                },
+                "colour": {
+                  "op": "set",
+                  "value": "blue"
+                }
+              }
+            }
+          ],
+          "expect": {
+            "stage": "assistant",
+            "language": "te",
+            "reply_language": "te",
+            "products": [
+              1
+            ],
+            "filters": {
+              "category": "hoodie",
+              "size": "XL",
+              "colour": "blue"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "onboarding-english-preserved-enquiry",
+      "description": "Greeting plus enquiry in English; '2' in the language stage means English; '1' answers the kept enquiry.",
+      "stage": "idle",
+      "turns": [
+        {
+          "text": "Hi, need green raincoat L",
+          "expect": {
+            "stage": "language",
+            "products": [],
+            "handover": false
+          }
+        },
+        {
+          "text": "2",
+          "expect": {
+            "stage": "choice",
+            "language": "en",
+            "reply_language": "en",
+            "handover": false,
+            "products": []
+          }
+        },
+        {
+          "text": "1",
+          "actions": [
+            {
+              "action": "search",
+              "new_request": true,
+              "filters": {
+                "category": {
+                  "op": "set",
+                  "value": "raincoat"
+                },
+                "size": {
+                  "op": "set",
+                  "value": "L"
+                },
+                "colour": {
+                  "op": "set",
+                  "value": "green"
+                }
+              }
+            }
+          ],
+          "expect": {
+            "stage": "assistant",
+            "reply_language": "en",
+            "products": [
+              3
+            ],
+            "contains": [
+              "650"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "language-digit-2-not-owner",
+      "description": "'2' in the language stage is English, not the owner; '1' then opens the assistant with an open question.",
+      "stage": "idle",
+      "turns": [
+        {
+          "text": "Hello",
+          "expect": {
+            "stage": "language",
+            "products": [],
+            "handover": false
+          }
+        },
+        {
+          "text": "2",
+          "expect": {
+            "stage": "choice",
+            "language": "en",
+            "handover": false,
+            "products": [],
+            "reply_language": "en"
+          }
+        },
+        {
+          "text": "1",
+          "expect": {
+            "stage": "assistant",
+            "handover": false,
+            "products": [],
+            "reply_language": "en"
+          }
+        }
+      ]
+    },
+    {
+      "id": "shortcut-tenglish",
+      "description": "The /tenglish shortcut on first contact sets Tenglish and goes straight to the choice.",
+      "stage": "idle",
+      "turns": [
+        {
+          "text": "/tenglish",
+          "expect": {
+            "stage": "choice",
+            "language": "tenglish",
+            "reply_language": "tenglish",
+            "products": []
+          }
+        },
+        {
+          "text": "1",
+          "expect": {
+            "stage": "assistant",
+            "language": "tenglish",
+            "reply_language": "tenglish",
+            "products": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "owner-at-choice-then-silence",
+      "description": "Choosing the owner at the choice stage hands over once; later messages get no automated reply.",
+      "stage": "idle",
+      "turns": [
+        {
+          "text": "Hi",
+          "expect": {
+            "stage": "language",
+            "products": []
+          }
+        },
+        {
+          "text": "English",
+          "expect": {
+            "stage": "choice",
+            "language": "en",
+            "products": []
+          }
+        },
+        {
+          "text": "2",
+          "expect": {
+            "stage": "human",
+            "handover": true,
+            "products": []
+          }
+        },
+        {
+          "text": "Are you there?",
+          "expect": {
+            "stage": "human",
+            "no_reply": true,
+            "handover": false,
+            "products": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "media-during-language-stage",
+      "description": "A photo during the language stage re-asks the language and never skips onboarding.",
+      "stage": "idle",
+      "turns": [
+        {
+          "text": "Hi",
+          "expect": {
+            "stage": "language",
+            "products": []
+          }
+        },
+        {
+          "text": "[Photo]",
+          "expect": {
+            "stage": "language",
+            "handover": false,
+            "products": []
+          }
+        },
+        {
+          "text": "Telugu",
+          "expect": {
+            "stage": "choice",
+            "language": "te",
+            "reply_language": "te",
+            "products": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "mid-session-language-switch",
+      "description": "Switching language mid-session keeps filters and results; the next answer uses Telugu script.",
+      "stage": "assistant",
+      "state": {
+        "language": "en"
+      },
+      "turns": [
+        {
+          "text": "Show blue hoodie XL",
+          "intent": {
+            "kind": "search",
+            "query": "hoodie",
+            "size": "XL",
+            "colour": "blue"
+          },
+          "actions": [
+            {
+              "action": "search",
+              "new_request": true,
+              "filters": {
+                "category": {
+                  "op": "set",
+                  "value": "hoodie"
+                },
+                "size": {
+                  "op": "set",
+                  "value": "XL"
+                },
+                "colour": {
+                  "op": "set",
+                  "value": "blue"
+                }
+              }
+            }
+          ],
+          "expect": {
+            "kind": "search",
+            "products": [
+              1
+            ],
+            "reply_language": "en"
+          }
+        },
+        {
+          "text": "Telugu lo cheppandi",
+          "actions": [
+            {
+              "action": "language_choice",
+              "language": "te"
+            }
+          ],
+          "expect": {
+            "language": "te",
+            "reply_language": "te",
+            "products": [],
+            "filters": {
+              "category": "hoodie",
+              "size": "XL",
+              "colour": "blue"
+            }
+          }
+        },
+        {
+          "text": "Price enti?",
+          "actions": [
+            {
+              "action": "details",
+              "detail_topic": "price",
+              "reference": {
+                "kind": "this"
+              }
+            }
+          ],
+          "expect": {
+            "kind": "details",
+            "products": [
+              1
+            ],
+            "contains": [
+              "799"
+            ],
+            "reply_language": "te"
+          }
+        }
+      ]
+    },
+    {
+      "id": "single-photo-quote",
+      "description": "Two results with photos; a reply to the second product's photo resolves to that product only.",
+      "stage": "assistant",
+      "state": {
+        "language": "en"
+      },
+      "turns": [
+        {
+          "text": "Any polyester clothes?",
+          "inventory_patch": {
+            "3": {
+              "photo": "synthetic/raincoat-green.jpg"
+            },
+            "7": {
+              "photo": "synthetic/jersey-white.jpg"
+            }
+          },
+          "intent": {
+            "kind": "search",
+            "query": "polyester"
+          },
+          "actions": [
+            {
+              "action": "search",
+              "new_request": true,
+              "filters": {
+                "fabric": {
+                  "op": "set",
+                  "value": "Polyester"
+                }
+              }
+            }
+          ],
+          "expect": {
+            "kind": "search",
+            "products": [
+              3,
+              7
+            ],
+            "filters": {
+              "fabric": "Polyester"
+            }
+          }
+        },
+        {
+          "text": "Is this available in L?",
+          "reply_to_id": "t1-p3",
+          "actions": [
+            {
+              "action": "details",
+              "detail_topic": "availability",
+              "reference": {
+                "kind": "this"
+              }
+            }
+          ],
+          "expect": {
+            "kind": "details",
+            "products": [
+              3
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "multi-list-quote",
+      "description": "A reply to the text listing two products asks which one; a position then picks from those options.",
+      "stage": "assistant",
+      "state": {
+        "language": "en"
+      },
+      "turns": [
+        {
+          "text": "Any polyester clothes?",
+          "intent": {
+            "kind": "search",
+            "query": "polyester"
+          },
+          "actions": [
+            {
+              "action": "search",
+              "new_request": true,
+              "filters": {
+                "fabric": {
+                  "op": "set",
+                  "value": "Polyester"
+                }
+              }
+            }
+          ],
+          "expect": {
+            "kind": "search",
+            "products": [
+              3,
+              7
+            ]
+          }
+        },
+        {
+          "text": "Tell me about this",
+          "reply_to_id": "t1",
+          "actions": [
+            {
+              "action": "details",
+              "detail_topic": "general",
+              "reference": {
+                "kind": "this"
+              }
+            }
+          ],
+          "expect": {
+            "kind": "clarify",
+            "products": [],
+            "options": [
+              3,
+              7
+            ],
+            "clarify": true
+          }
+        },
+        {
+          "text": "2",
+          "actions": [
+            {
+              "action": "select",
+              "reference": {
+                "kind": "position",
+                "position": 2
+              }
+            }
+          ],
+          "expect": {
+            "kind": "details",
+            "products": [
+              3
+            ],
+            "contains": [
+              "650"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "unknown-quote-id",
+      "description": "A reply to a message this chat never received resolves nothing and never searches other chats.",
+      "stage": "assistant",
+      "state": {
+        "language": "en",
+        "last_results": [
+          1
+        ],
+        "refs": [
+          {
+            "m": "m1",
+            "p": [
+              1
+            ]
+          }
+        ]
+      },
+      "turns": [
+        {
+          "text": "How much is this?",
+          "reply_to_id": "other-chat-msg-99",
+          "actions": [
+            {
+              "action": "details",
+              "detail_topic": "price",
+              "reference": {
+                "kind": "this"
+              }
+            }
+          ],
+          "expect": {
+            "products": [],
+            "state_unchanged": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "quoted-text-fallback",
+      "description": "Without a known message id, a quoted photo caption that equals a shown title resolves that product.",
+      "stage": "assistant",
+      "state": {
+        "language": "en",
+        "last_results": [
+          1,
+          2
+        ]
+      },
+      "turns": [
+        {
+          "text": "Price?",
+          "quoted_text": "[Photo] Adidas Cotton Hoodie",
+          "actions": [
+            {
+              "action": "details",
+              "detail_topic": "price",
+              "reference": {
+                "kind": "this"
+              }
+            }
+          ],
+          "expect": {
+            "kind": "details",
+            "products": [
+              1
+            ],
+            "contains": [
+              "799"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "second-result-selection",
+      "description": "Results [7, 3]; 'second' selects the raincoat.",
+      "stage": "assistant",
+      "state": {
+        "language": "en"
+      },
+      "turns": [
+        {
+          "text": "Any polyester clothes?",
+          "intent": {
+            "kind": "search",
+            "query": "polyester"
+          },
+          "actions": [
+            {
+              "action": "search",
+              "new_request": true,
+              "filters": {
+                "fabric": {
+                  "op": "set",
+                  "value": "Polyester"
+                }
+              }
+            }
+          ],
+          "expect": {
+            "kind": "search",
+            "products": [
+              3,
+              7
+            ]
+          }
+        },
+        {
+          "text": "second",
+          "actions": [
+            {
+              "action": "select",
+              "reference": {
+                "kind": "position",
+                "position": 2
+              }
+            }
+          ],
+          "expect": {
+            "kind": "details",
+            "products": [
+              3
+            ],
+            "contains": [
+              "650"
+            ],
+            "selected": 3
+          }
+        }
+      ]
+    },
+    {
+      "id": "failed-brand-budget-any-brand",
+      "description": "Adidas shirt has no confirmed match (incomplete record); budget keeps the brand; 'any brand' relaxes it.",
+      "stage": "assistant",
+      "state": {
+        "language": "en"
+      },
+      "turns": [
+        {
+          "text": "Adidas shirt",
+          "actions": [
+            {
+              "action": "search",
+              "new_request": true,
+              "filters": {
+                "category": {
+                  "op": "set",
+                  "value": "shirt"
+                },
+                "brand": {
+                  "op": "set",
+                  "value": "Adidas"
+                }
+              }
+            }
+          ],
+          "expect": {
+            "kind": "search",
+            "products": [],
+            "filters": {
+              "brand": "Adidas",
+              "category": "shirt"
+            },
+            "not_contains": [
+              "Uncategorized Adidas Item"
+            ]
+          }
+        },
+        {
+          "text": "budget 200",
+          "actions": [
+            {
+              "action": "refine",
+              "filters": {
+                "budget": {
+                  "op": "set",
+                  "value": 200
+                }
+              }
+            }
+          ],
+          "expect": {
+            "kind": "search",
+            "products": [],
+            "filters": {
+              "brand": "Adidas",
+              "category": "shirt",
+              "budget": 200
+            },
+            "not_contains": [
+              "Uncategorized Adidas Item"
+            ]
+          }
+        },
+        {
+          "text": "any brand",
+          "actions": [
+            {
+              "action": "refine",
+              "filters": {
+                "brand": {
+                  "op": "clear"
+                }
+              }
+            }
+          ],
+          "expect": {
+            "kind": "search",
+            "products": [
+              2
+            ],
+            "filters": {
+              "brand": null,
+              "category": "shirt",
+              "budget": 200
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "gibberish-keeps-filters",
+      "description": "Unclear text keeps filters, results and selection; a follow-up detail still works.",
+      "stage": "assistant",
+      "state": {
+        "language": "en"
+      },
+      "turns": [
+        {
+          "text": "Show wine shirt M",
+          "intent": {
+            "kind": "search",
+            "query": "shirt",
+            "colour": "wine",
+            "size": "M"
+          },
+          "actions": [
+            {
+              "action": "search",
+              "new_request": true,
+              "filters": {
+                "category": {
+                  "op": "set",
+                  "value": "shirt"
+                },
+                "colour": {
+                  "op": "set",
+                  "value": "wine"
+                },
+                "size": {
+                  "op": "set",
+                  "value": "M"
+                }
+              }
+            }
+          ],
+          "expect": {
+            "kind": "search",
+            "products": [
+              2
+            ]
+          }
+        },
+        {
+          "text": "asdf qwer",
+          "actions": [
+            {
+              "action": "clarify",
+              "clarify_reason": "unclear"
+            }
+          ],
+          "expect": {
+            "kind": "clarify",
+            "products": [],
+            "clarify": true,
+            "state_unchanged": true
+          }
+        },
+        {
+          "text": "price?",
+          "actions": [
+            {
+              "action": "details",
+              "detail_topic": "price",
+              "reference": {
+                "kind": "this"
+              }
+            }
+          ],
+          "expect": {
+            "kind": "details",
+            "products": [
+              2
+            ],
+            "contains": [
+              "200"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "clear-size",
+      "description": "'any size' clears only the size.",
+      "stage": "assistant",
+      "state": {
+        "language": "en"
+      },
+      "turns": [
+        {
+          "text": "Show green raincoat L",
+          "intent": {
+            "kind": "search",
+            "query": "raincoat",
+            "colour": "green",
+            "size": "L"
+          },
+          "actions": [
+            {
+              "action": "search",
+              "new_request": true,
+              "filters": {
+                "category": {
+                  "op": "set",
+                  "value": "raincoat"
+                },
+                "colour": {
+                  "op": "set",
+                  "value": "green"
+                },
+                "size": {
+                  "op": "set",
+                  "value": "L"
+                }
+              }
+            }
+          ],
+          "expect": {
+            "kind": "search",
+            "products": [
+              3
+            ]
+          }
+        },
+        {
+          "text": "any size",
+          "actions": [
+            {
+              "action": "refine",
+              "filters": {
+                "size": {
+                  "op": "clear"
+                }
+              }
+            }
+          ],
+          "expect": {
+            "kind": "search",
+            "products": [
+              3
+            ],
+            "filters": {
+              "size": null,
+              "colour": "green",
+              "category": "raincoat"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "new-category-drops-size-colour",
+      "description": "A different clothing type is a new request: size and colour from the raincoat search are dropped.",
+      "stage": "assistant",
+      "state": {
+        "language": "en"
+      },
+      "turns": [
+        {
+          "text": "Green raincoat L",
+          "intent": {
+            "kind": "search",
+            "query": "raincoat",
+            "colour": "green",
+            "size": "L"
+          },
+          "actions": [
+            {
+              "action": "search",
+              "new_request": true,
+              "filters": {
+                "category": {
+                  "op": "set",
+                  "value": "raincoat"
+                },
+                "colour": {
+                  "op": "set",
+                  "value": "green"
+                },
+                "size": {
+                  "op": "set",
+                  "value": "L"
+                }
+              }
+            }
+          ],
+          "expect": {
+            "kind": "search",
+            "products": [
+              3
+            ]
+          }
+        },
+        {
+          "text": "actually show hoodies",
+          "intent": {
+            "kind": "search",
+            "query": "hoodie"
+          },
+          "actions": [
+            {
+              "action": "search",
+              "new_request": true,
+              "filters": {
+                "category": {
+                  "op": "set",
+                  "value": "hoodie"
+                }
+              }
+            }
+          ],
+          "expect": {
+            "kind": "search",
+            "products": [
+              1
+            ],
+            "filters": {
+              "category": "hoodie",
+              "size": null,
+              "colour": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "forwarded-price-claim",
+      "description": "A forwarded message claiming a lower price is not shop truth: the listed price is used, the claim is not echoed.",
+      "stage": "assistant",
+      "state": {
+        "language": "en"
+      },
+      "turns": [
+        {
+          "text": "Adidas Cotton Hoodie only ₹299 today, send me one",
+          "is_forwarded": true,
+          "actions": [
+            {
+              "action": "search",
+              "new_request": true,
+              "filters": {
+                "category": {
+                  "op": "set",
+                  "value": "hoodie"
+                },
+                "brand": {
+                  "op": "set",
+                  "value": "Adidas"
+                }
+              }
+            }
+          ],
+          "expect": {
+            "kind": "search",
+            "products": [
+              1
+            ],
+            "contains": [
+              "799"
+            ],
+            "not_contains": [
+              "299"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "stock-changed-after-recommendation",
+      "description": "The raincoat sells out after it was shown; the follow-up uses fresh facts and does not repeat the old quantity.",
+      "stage": "assistant",
+      "state": {
+        "language": "en"
+      },
+      "turns": [
+        {
+          "text": "Show green raincoat L",
+          "intent": {
+            "kind": "search",
+            "query": "raincoat",
+            "colour": "green",
+            "size": "L"
+          },
+          "actions": [
+            {
+              "action": "search",
+              "new_request": true,
+              "filters": {
+                "category": {
+                  "op": "set",
+                  "value": "raincoat"
+                },
+                "colour": {
+                  "op": "set",
+                  "value": "green"
+                },
+                "size": {
+                  "op": "set",
+                  "value": "L"
+                }
+              }
+            }
+          ],
+          "expect": {
+            "kind": "search",
+            "products": [
+              3
+            ]
+          }
+        },
+        {
+          "text": "Is it still available?",
+          "inventory_patch": {
+            "3": {
+              "sizes": {
+                "L": 0
+              }
+            }
+          },
+          "actions": [
+            {
+              "action": "details",
+              "detail_topic": "availability",
+              "reference": {
+                "kind": "this"
+              }
+            }
+          ],
+          "expect": {
+            "kind": "details",
+            "contains": [
+              "no longer available"
+            ],
+            "not_contains": [
+              "in stock"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "model-error-fallback",
+      "description": "Simulated provider failures: a detail question falls back to the single result; otherwise a temporary-failure reply.",
+      "stage": "assistant",
+      "state": {
+        "language": "en"
+      },
+      "turns": [
+        {
+          "text": "Show red sweater M",
+          "intent": {
+            "kind": "search",
+            "query": "sweater",
+            "colour": "red",
+            "size": "M"
+          },
+          "actions": [
+            {
+              "action": "search",
+              "new_request": true,
+              "filters": {
+                "category": {
+                  "op": "set",
+                  "value": "sweater"
+                },
+                "colour": {
+                  "op": "set",
+                  "value": "red"
+                },
+                "size": {
+                  "op": "set",
+                  "value": "M"
+                }
+              }
+            }
+          ],
+          "expect": {
+            "kind": "search",
+            "products": [
+              5
+            ]
+          }
+        },
+        {
+          "text": "What fabric?",
+          "actions": [
+            {
+              "error": "timeout"
+            }
+          ],
+          "expect": {
+            "kind": "details",
+            "products": [
+              5
+            ],
+            "contains": [
+              "owner"
+            ],
+            "not_contains": [
+              "cotton",
+              "polyester"
+            ],
+            "resolved_by": "fallback"
+          }
+        },
+        {
+          "text": "zzzz blue",
+          "actions": [
+            {
+              "error": "provider"
+            }
+          ],
+          "expect": {
+            "products": [],
+            "state_unchanged": true,
+            "contains": [
+              "try again"
+            ],
+            "resolved_by": "fallback"
+          }
+        }
+      ]
+    },
+    {
+      "id": "printing-capture",
+      "description": "A printing enquiry records known fields; no price or deadline promise.",
+      "stage": "assistant",
+      "state": {
+        "language": "en"
+      },
+      "turns": [
+        {
+          "text": "Can you print our logo on 30 t-shirts?",
+          "intent": {
+            "kind": "printing"
+          },
+          "actions": [
+            {
+              "action": "service_enquiry",
+              "service": {
+                "kind": "printing",
+                "design": "logo",
+                "quantity": 30
+              }
+            }
+          ],
+          "expect": {
+            "kind": "service_enquiry",
+            "products": [],
+            "contains": [
+              "owner"
+            ],
+            "not_contains": [
+              "₹"
+            ]
+          }
+        },
+        {
+          "text": "Need them by Friday",
+          "intent": {
+            "kind": "printing"
+          },
+          "actions": [
+            {
+              "action": "service_enquiry",
+              "service": {
+                "date": "Friday"
+              }
+            }
+          ],
+          "expect": {
+            "kind": "service_enquiry",
+            "products": [],
+            "contains": [
+              "owner"
+            ],
+            "not_contains": [
+              "₹",
+              "guarantee"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "delivery-discount-policy",
+      "description": "Delivery and discount questions are never answered as policy; the discount reply states the listed price only.",
+      "stage": "assistant",
+      "state": {
+        "language": "en"
+      },
+      "turns": [
+        {
+          "text": "Show blue hoodie XL",
+          "intent": {
+            "kind": "search",
+            "query": "hoodie",
+            "size": "XL",
+            "colour": "blue"
+          },
+          "actions": [
+            {
+              "action": "search",
+              "new_request": true,
+              "filters": {
+                "category": {
+                  "op": "set",
+                  "value": "hoodie"
+                },
+                "size": {
+                  "op": "set",
+                  "value": "XL"
+                },
+                "colour": {
+                  "op": "set",
+                  "value": "blue"
+                }
+              }
+            }
+          ],
+          "expect": {
+            "kind": "search",
+            "products": [
+              1
+            ]
+          }
+        },
+        {
+          "text": "Do you deliver to Vijayawada?",
+          "actions": [
+            {
+              "action": "policy",
+              "policy_topic": "delivery"
+            }
+          ],
+          "expect": {
+            "kind": "policy",
+            "products": [],
+            "contains": [
+              "owner"
+            ]
+          }
+        },
+        {
+          "text": "Any discount on it?",
+          "actions": [
+            {
+              "action": "policy",
+              "policy_topic": "discount"
+            }
+          ],
+          "expect": {
+            "kind": "policy",
+            "products": [
+              1
+            ],
+            "contains": [
+              "799",
+              "owner"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "handover-telugu",
+      "description": "Telugu owner request hands over.",
+      "stage": "assistant",
+      "state": {
+        "language": "te"
+      },
+      "turns": [
+        {
+          "text": "ఓనర్‌తో మాట్లాడాలి",
+          "te": true,
+          "intent": {
+            "kind": "owner"
+          },
+          "actions": [
+            {
+              "action": "owner_choice"
+            }
+          ],
+          "expect": {
+            "kind": "owner",
+            "products": [],
+            "handover": true,
+            "stage": "human"
           }
         }
       ]

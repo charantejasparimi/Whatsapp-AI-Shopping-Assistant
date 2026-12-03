@@ -317,3 +317,69 @@ def test_sanitize_category_aliases_and_unknown_types():
     assert cat("tee").value == "t-shirt"
     assert cat("Blazer").value == "blazer"
     assert cat("  ").op == "keep"
+
+
+def _rate_limit_error(retry_after: str):
+    import httpx
+    from groq import RateLimitError
+
+    request = httpx.Request("POST", "https://api.groq.com/openai/v1/chat/completions")
+    response = httpx.Response(429, headers={"retry-after": retry_after}, request=request)
+    return RateLimitError("rate limited", response=response, body=None)
+
+
+class _FlakyClient:
+    """Fails with a rate limit `fails` times, then answers."""
+
+    def __init__(self, fails: int, retry_after: str, content: str):
+        self.fails, self.retry_after, self.content, self.calls = fails, retry_after, content, 0
+        self.chat = self
+        self.completions = self
+
+    def with_options(self, **_):
+        return self
+
+    async def create(self, **_):
+        from types import SimpleNamespace
+
+        self.calls += 1
+        if self.calls <= self.fails:
+            raise _rate_limit_error(self.retry_after)
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=self.content))])
+
+
+def test_rate_limit_waits_and_retries(monkeypatch):
+    import asyncio
+    import json as _json
+
+    from app import whatsapp_interpreter as wi
+    from app.whatsapp_types import InterpretRequest
+
+    slept = []
+
+    async def fake_sleep(s):
+        slept.append(s)
+
+    monkeypatch.setattr(wi.asyncio, "sleep", fake_sleep)
+    req = InterpretRequest("assistant", "en", {}, [], None, None, None, False, [], "hi")
+    from app.whatsapp_types import TurnAction
+
+    ok = TurnAction(action="greeting").model_dump_json()
+    client = _FlakyClient(fails=1, retry_after="3", content=ok)
+    result = asyncio.run(wi.groq_interpret(req, client))
+    assert result.error is None and result.action.action == "greeting"
+    assert slept == [3.0]
+
+    client = _FlakyClient(fails=5, retry_after="10", content=ok)
+    result = asyncio.run(wi.groq_interpret(req, client, rate_limit_wait=12))
+    assert result.error == "rate_limited" and result.action is None
+    assert slept[1:] == [10.0]  # a second 10 s wait would exceed 12 s, so it gives up
+
+
+def test_retry_after_parses_groq_headers():
+    from app.whatsapp_interpreter import _retry_after
+
+    assert _retry_after(_rate_limit_error("7")) == 7.0
+    assert _retry_after(_rate_limit_error("1m6.5s")) == 66.5
+    assert _retry_after(_rate_limit_error("51.495s")) == 51.495
+    assert _retry_after(_rate_limit_error("")) is None

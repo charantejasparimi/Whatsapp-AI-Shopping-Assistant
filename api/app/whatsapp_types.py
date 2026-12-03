@@ -266,7 +266,7 @@ class InterpretRequest:
     message: str
 
 
-InterpretError = Literal["timeout", "provider", "invalid_json", "schema", "no_key"]
+InterpretError = Literal["timeout", "rate_limited", "provider", "invalid_json", "schema", "no_key"]
 
 
 @dataclass
