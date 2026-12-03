@@ -108,7 +108,11 @@
     "english": "English",
     "translateFailed": "Could not translate just now. Type it yourself or try again.",
     "changeColour": "Change colour",
-    "moveTo": "Move photo to"
+    "moveTo": "Move photo to",
+    "qtyNotEntered": "Quantity not entered",
+    "qtyNotEnteredHint": "Pieces haven't been counted for this colour yet. Type a size below and tap Add size, then use + to count.",
+    "showHiddenNoColour": "Show hidden No colour",
+    "hideEmptyNoColour": "Hide empty No colour"
   },
   "orders": {
     "title": "Orders",
@@ -324,6 +328,32 @@
     "removeColour": "Remove {{colour}}",
     "waitUploads": "Uploading {{done}} of {{total}} photos…",
     "failedBlock": "Some photos didn't upload. Tap them to retry, or remove them.",
-    "noPhotosYet": "No photos yet. You can save without photos too."
+    "noPhotosYet": "No photos yet. You can save without photos too.",
+    "sizesQuick": "Sizes for all colours",
+    "addSizeAll": "Add size {{size}} to every colour",
+    "customSize": "Other size",
+    "sizesEmpty": "Pick the sizes above. Then type the pieces for each colour.",
+    "colourCol": "Colour",
+    "totalCol": "Total",
+    "removeSize": "Remove size {{size}}",
+    "noPhotosNote": "No photos",
+    "qtyFor": "{{colour}}, size {{size}}, pieces",
+    "removeSizeConfirm": "Remove size {{size}}? It has {{count}} pieces typed.",
+    "removeGroupConfirm": "Remove {{colour}}? It has {{count}} pieces typed.",
+    "remove": "Remove",
+    "cancel": "Cancel",
+    "savingFrozen": "Saving… please wait. Changes are paused until it finishes."
+  },
+  "draft": {
+    "found": "Unsaved item from {{time}}",
+    "foundHint": "Pick up where you left off, or start fresh.",
+    "resume": "Resume",
+    "discard": "Discard",
+    "resumeFailed": "Could not load the saved item. Check the internet and tap Resume again.",
+    "photosLost_one": "{{count}} photo from the saved item is no longer available. Add it again.",
+    "photosLost_other": "{{count}} photos from the saved item are no longer available. Add them again.",
+    "leaveTitle": "Leave without saving?",
+    "leaveBody": "This item is not saved yet. It is kept as a draft on this device, so you can resume it later.",
+    "leave": "Leave"
   }
 }

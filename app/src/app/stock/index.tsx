@@ -180,6 +180,10 @@ function Chip({ label, on, warn, onPress }: { label: string; on: boolean; warn?:
 function ModelRow({ m }: { m: StockModel }) {
   const { t, i18n } = useTranslation();
   const meta = [m.brand?.name_en, m.code, m.sizes.join(' ')].filter(Boolean).join(' · ');
+  // "No colour" is not a colour to show as a dot or count.
+  const realColours = m.colours.filter((c) => !c.untagged);
+  // No size rows anywhere means the pieces were never counted, which is not the same as zero.
+  const counted = m.colours.some((c) => c.sizes.length > 0);
   return (
     <Pressable
       accessibilityRole="link"
@@ -214,9 +218,9 @@ function ModelRow({ m }: { m: StockModel }) {
           {[m.audience && stockOptionName(m.audience, i18n.language), m.category && stockOptionName(m.category, i18n.language)].filter(Boolean).join(' · ')}
         </Txt> : null}
         {meta ? <Txt style={styles.meta} numberOfLines={1}>{meta}</Txt> : null}
-        {m.colours.length ? (
+        {realColours.length ? (
           <View style={styles.dots}>
-            {m.colours.map((c) => (
+            {realColours.map((c) => (
               <View key={c.id} style={[styles.dot, { backgroundColor: c.hex }]} />
             ))}
           </View>
@@ -226,8 +230,9 @@ function ModelRow({ m }: { m: StockModel }) {
             {m.price != null ? rupees(m.price) : t('stock.marketPrice')}
           </Txt>
           <Txt style={{ fontSize: 13, color: colors.muted }}>
+            {realColours.length ? ` · ${t('stock.colours', { count: realColours.length })}` : ''}
             {' · '}
-            {t('stock.colours', { count: m.colours.length })} · {t('stock.pcs', { count: m.pieces })}
+            {counted ? t('stock.pcs', { count: m.pieces }) : t('stock.qtyNotEntered')}
           </Txt>
         </Txt>
       </View>

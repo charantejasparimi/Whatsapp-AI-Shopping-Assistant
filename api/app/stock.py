@@ -559,6 +559,23 @@ async def add_model_photos(model_id: int, body: PhotosIn, db: Db):
     return _model_out(await _load(db, model_id))
 
 
+async def _colour_unused(db: AsyncSession, colour_id: int) -> bool:
+    """True only if the colour has no photos (removed ones included), no sizes and no stock movements."""
+    row = (
+        await db.execute(
+            text(
+                """
+                SELECT EXISTS (SELECT 1 FROM photos WHERE colour_id = :c)
+                    OR EXISTS (SELECT 1 FROM colour_sizes WHERE colour_id = :c)
+                    OR EXISTS (SELECT 1 FROM stock_movements WHERE colour_id = :c) AS used
+                """
+            ),
+            {"c": colour_id},
+        )
+    ).one()
+    return not row.used
+
+
 @router.post("/photos/{photo_id}/colour")
 async def set_photo_colour(photo_id: int, body: PhotoColourIn, db: Db):
     """Move a photo to another colour of its model (created if missing)."""
@@ -572,16 +589,11 @@ async def set_photo_colour(photo_id: int, body: PhotoColourIn, db: Db):
         photo.colour_id = target.id
         photo.sort = await _next_sort(db, target.id) + 1
         await db.flush()
-        # An emptied "No colour" group with no stock is removed so it doesn't linger.
-        if old.key == UNTAGGED:
-            left = (
-                await db.execute(
-                    select(func.count()).select_from(Photo).where(Photo.colour_id == old.id, Photo.deleted_at.is_(None))
-                )
-            ).scalar_one()
-            if left == 0 and not any(s.qty for s in old.sizes):
-                await db.execute(text("UPDATE photos SET colour_id = :t WHERE colour_id = :o"), {"t": target.id, "o": old.id})
-                await db.delete(old)
+        # A "No colour" group that was never used for anything else is removed so it doesn't linger.
+        # Groups with sizes, stock history or removed photos are kept (the app hides empty ones),
+        # so no audit row is ever deleted or relabelled as another colour.
+        if old.key == UNTAGGED and await _colour_unused(db, old.id):
+            await db.delete(old)
         m.updated_at = datetime.now(UTC)
         await db.commit()
     return _model_out(await _load(db, m.id))

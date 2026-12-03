@@ -13,7 +13,8 @@ Test at phone size: Expo Go on a phone, or the browser at 375 px wide. Switch to
 |---|---|
 | `b07bf49` | Stock dropdowns (who for, clothing type, fabric), optional brand, and the collage split. This came from another session; most of the collage was removed again in `656294f`. |
 | `656294f` | Photo-first Add stock: each photo can get a colour, or none. The chooser, WhatsApp-post paste and collage were removed. |
-| *(this commit)* | Orders: tailoring and printing orders, customers, payments (advance and balance), status steps, reference photos. |
+| `0bf6594` | Orders: tailoring and printing orders, customers, payments (advance and balance), status steps, reference photos. |
+| *(this commit)* | Fixes from [fix.md](fix.md): quantities kept when photos change colour, stock history kept, Save locks the form, drafts survive a refresh, faster sizes, "Quantity not entered". |
 
 ---
 
@@ -85,7 +86,7 @@ Test at phone size: Expo Go on a phone, or the browser at 375 px wide. Switch to
 - API: 21 fast tests and 4 tests against Neon pass. The Neon tests cover create with photos, rollback on a missing upload, adding photos later, and moving them between colours.
 - Browser at 375×812: steps 1–5 above passed. Test data was deleted afterwards.
 
-## 3. Orders (this commit)
+## 3. Orders (`0bf6594`)
 
 **What it does:** the blue Orders side from the design. Tailoring covers shirts, pants, suits, sherwanis, blouses, kurtas, wedding dresses and alterations. Printing covers T-shirts, sports jerseys, polos and wedding shirt prints.
 
@@ -164,6 +165,48 @@ Test at phone size: Expo Go on a phone, or the browser at 375 px wide. Switch to
 - Typecheck, lint and the web export pass, and the English and Telugu files have the same keys.
 - API: 35 fast tests pass, and 10 order tests against Neon pass. The Neon tests cover create, customer reuse, steps, payments and balance, PATCH, list order and overdue, summary, archive, and a real photo upload.
 - Browser at 375×812: steps 1–5 and the list passed. Test data was deleted afterwards.
+
+## 4. Fixes from fix.md (this commit)
+
+These are the four required fixes from [fix.md](fix.md), plus two of its suggested improvements.
+
+| fix.md item | What changed |
+|---|---|
+| **1 [P1] Quantities lost when a photo changes colour** | On Add model, sizes and pieces are kept per colour on their own and no longer depend on which photos are in a colour. Recolouring or removing photos never drops or moves pieces. A colour with pieces but no photos stays, marked "No photos". Removing a colour or size that has pieces asks first. |
+| **2 [P2] History deleted with an empty No colour group** | The API only deletes a No colour group that never had sizes, stock movements or photos (removed ones included). Otherwise the group is kept and the product page hides it when it is empty, with a **Show hidden No colour** link. Movements are never moved to another colour. |
+| **3 [P2] Edits thrown away while saving** | While saving, photos, details and sizes are locked and dimmed, with "Saving… please wait. Changes are paused until it finishes." A guard stops a double tap from making two models. If saving fails, everything unlocks with nothing lost. |
+| **4 [P2] No draft after a refresh** | The form autosaves on the device every half second (key `stock-new-draft`): details, sizes, and photos that finished uploading. Opening Add stock again shows "Unsaved item from <time>: **Resume / Discard**". Resume shows the photos again from the bucket using `GET /uploads/preview`. Leaving the screen asks first, and the browser warns before a reload. A successful save clears the draft. Drafts expire after 7 days. |
+| **Faster sizes** | "Sizes for all colours" chips (S M L XL 2XL 3XL and Other size) add a size to every colour at once, at 0 pieces. A **colour × size table** has a number box per cell and a total per colour. Quantities are never copied between colours. |
+| **Uncounted vs zero** | A colour or model with no sizes shows **Quantity not entered** (పరిమాణం ఇవ్వలేదు) instead of "0 pcs", on the list rows, the colour chips and the size section. A size that exists at 0 still shows 0. Uncounted items are never marked Low. |
+
+**New API:** `GET /uploads/preview?ids=1,2,3` (1–60 ids) returns `[{upload_id, url, exists}]` for uploads that are still pending (not yet attached). Unknown and attached ids are left out. Any future cleanup of pending uploads must keep the last 7 days, because drafts on phones still use them.
+
+**Test** (these are fix.md's acceptance checks)
+1. **The reproduction:** add 1 photo with no colour. In Sizes and pieces, tap **+ M** and type 3 under No colour. Select the photo → **Give colour** → Green. The table still shows **No colour · No photos · M 3**, and Green has an empty M box. Save. The product page shows **No colour 3 pcs** and **Green 1 photo · Quantity not entered**. Reload and check again, in English and in Telugu.
+2. **Remove the last photo:** enter pieces for a colour, then remove its last photo. The pieces stay, marked "No photos".
+3. **Move some photos:** with 3 Green photos and Green L 5, move 1 photo to Blue. Green still has L 5, and Blue has no pieces.
+4. **History kept:** create a product with No colour M 3 and one photo. On the product page, tap − three times to reach 0, then move the photo to Green with **Change colour**. No colour disappears from the chips, and **Show hidden No colour** brings it back with M 0. The API tests check that the stock movements survive.
+5. **Saving locks the form:** fill the form and tap **Save model**. While "Saving…" shows, nothing can be edited. A double tap creates **one** model only.
+6. **Failed save:** go offline and tap Save. An error shows, the form unlocks, and nothing is lost.
+7. **Draft:** add photos, colours, a name and sizes, then refresh the page. Tap **Resume** and everything returns, including the photos. Try it again and tap **Discard**: the form is empty, and the banner doesn't come back.
+8. **Leaving:** with unsaved work, tap the back link. It asks before leaving, and the draft can still be resumed later.
+9. **Sizes for all colours:** with 2 colours, tap **+ L**. Both rows get an L box, empty, and nothing is copied.
+
+**Checked here**
+- **Browser at 375×812:**
+  - Check 1 (the reproduction) passed: M 3 was kept after recolouring and saved under No colour, and Green showed "Quantity not entered".
+  - Check 7 passed: after a refresh, Resume brought back the photo from the bucket, its Green colour, the name and M 3.
+  - Check 5 passed: the "Saving… Changes are paused" lock showed, and a double tap created one model.
+  - The draft was cleared after saving, and the test data was deleted afterwards.
+- **API:** 35 fast tests pass. 5 tests against Neon pass: history kept, unused group cleaned up, remove/restore, draft preview, and moving between colours.
+- **App:** typecheck and lint pass, and the English and Telugu files have the same keys.
+
+**From fix.md, not done yet** (larger changes; the owner should decide):
+- Receive stock / Sale / Return / Damage / Count correction buttons with reasons, instead of plain +/-.
+- Draft / Ready states for items.
+- Putting the less-used optional fields under "More details".
+- In printing orders, telling shop-supplied garments apart from the customer's own, so printing a customer's T-shirt doesn't reduce shop stock.
+- The WhatsApp bridge notes (Baileys projects) are kept in fix.md for the WhatsApp phase.
 
 ## Known limits
 

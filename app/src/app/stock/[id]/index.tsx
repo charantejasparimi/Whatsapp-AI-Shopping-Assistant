@@ -32,6 +32,7 @@ export default function ModelDetail() {
   const [pickedKey, setPickedKey] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [showHidden, setShowHidden] = useState(false);
   const saving = useIsMutating({ mutationKey: ['stock', 'adjust', id] }) > 0;
   const addColour = useAddColour(id);
 
@@ -54,7 +55,11 @@ export default function ModelDetail() {
   }
 
   const lang = i18n.language;
-  const selected = m.colours.find((c) => c.key === pickedKey) ?? m.colours[0];
+  // An emptied "No colour" group is kept by the server for its stock history, but hidden here by default.
+  const hiddenCount = m.colours.filter(isEmptyNoColour).length;
+  const visible = showHidden ? m.colours : m.colours.filter((c) => !isEmptyNoColour(c));
+  // If the picked colour is gone (e.g. its last photo moved away), fall back to the first one shown.
+  const selected = visible.find((c) => c.key === pickedKey) ?? visible[0];
   const meta = [m.brand?.name_en, m.code, m.fabric].filter(Boolean).join(' · ');
 
   return (
@@ -89,7 +94,7 @@ export default function ModelDetail() {
         </View>
 
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.colourRow}>
-          {m.colours.map((c) => {
+          {visible.map((c) => {
             const on = c.id === selected?.id;
             return (
               <Pressable
@@ -104,7 +109,8 @@ export default function ModelDetail() {
                     {colourName(c, lang)}
                   </Txt>
                   <Txt weight={600} style={{ fontSize: 11, color: colors.muted }}>
-                    {t('stock.photosCount', { count: c.photos.length })} · {t('stock.pcs', { count: c.pieces })}
+                    {t('stock.photosCount', { count: c.photos.length })} ·{' '}
+                    {c.sizes.length ? t('stock.pcs', { count: c.pieces }) : t('stock.qtyNotEntered')}
                   </Txt>
                 </View>
               </Pressable>
@@ -117,6 +123,14 @@ export default function ModelDetail() {
             </Txt>
           </Pressable>
         </ScrollView>
+
+        {hiddenCount > 0 ? (
+          <Pressable accessibilityRole="button" onPress={() => setShowHidden((v) => !v)} style={styles.hiddenLink}>
+            <Txt weight={600} style={{ fontSize: 13, color: colors.muted, textDecorationLine: 'underline' }}>
+              {showHidden ? t('stock.hideEmptyNoColour') : t('stock.showHiddenNoColour')}
+            </Txt>
+          </Pressable>
+        ) : null}
 
         {selected ? <ColourPhotos key={`photos-${selected.id}`} modelId={id} colour={selected} /> : null}
 
@@ -170,6 +184,8 @@ export default function ModelDetail() {
   );
 }
 
+const isEmptyNoColour = (c: Colour) => c.untagged && c.photos.length === 0 && c.sizes.every((s) => s.qty === 0);
+
 function SizeGrid({ modelId, colour, onError }: { modelId: number; colour: Colour; onError: (msg: string | null) => void }) {
   const { t, i18n } = useTranslation();
   const adjust = useAdjust(modelId);
@@ -204,7 +220,14 @@ function SizeGrid({ modelId, colour, onError }: { modelId: number; colour: Colou
       <Txt weight={700} style={{ fontSize: 16 }} accessibilityRole="header">
         {t('stock.piecesBySize', { colour: colourName(colour, i18n.language) })}
       </Txt>
-      {colour.sizes.length === 0 ? <Txt style={styles.muted}>{t('stock.noSizes')}</Txt> : null}
+      {colour.sizes.length === 0 ? (
+        <View style={styles.uncounted}>
+          <Txt weight={700} style={{ fontSize: 14, color: '#5C4400' }}>
+            {t('stock.qtyNotEntered')}
+          </Txt>
+          <Txt style={{ fontSize: 13, color: '#5C4400' }}>{t('stock.qtyNotEnteredHint')}</Txt>
+        </View>
+      ) : null}
       <View style={styles.grid}>
         {colour.sizes.map((s) => (
           <View key={s.label} style={[styles.tile, s.low ? styles.tileLow : null]}>
@@ -270,6 +293,8 @@ const styles = StyleSheet.create({
   body: { paddingHorizontal: 20, paddingBottom: 72, gap: 14, maxWidth: 560, width: '100%', alignSelf: 'center' },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 20 },
   muted: { color: colors.muted, fontSize: 14 },
+  hiddenLink: { minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start', marginTop: -6 },
+  uncounted: { backgroundColor: '#FFF3C4', borderRadius: 12, padding: 12, gap: 4 },
   edit: { minHeight: 48, justifyContent: 'center', paddingLeft: 4 },
   title: { fontSize: 24, letterSpacing: -0.2 },
   meta: { fontSize: 13, color: colors.muted, marginTop: 4 },

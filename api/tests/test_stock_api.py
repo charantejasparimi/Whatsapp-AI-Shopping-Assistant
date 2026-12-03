@@ -292,3 +292,81 @@ def test_add_photos_later_and_move_between_colours(client):
     assert red["photos"][-1]["id"] == pid and len(red["photos"]) == 2 and red["pieces"] == 2
     assert client.post(f"/stock/photos/{pid}/colour", json={"key": "rainbow"}).status_code == 422
     assert client.post("/stock/photos/999999999/colour", json={"key": "red"}).status_code == 404
+
+
+def _rows(client, sql: str, **params):
+    async def run():
+        from app.db import get_engine
+
+        async with get_engine().connect() as conn:
+            return [tuple(r) for r in await conn.execute(text(sql), params)]
+
+    return client.portal.call(run)
+
+
+def test_no_colour_with_stock_history_is_kept_when_its_last_photo_moves(client):
+    # fix.md #2: No colour had M=3, went to 0, then its last photo moves to Green.
+    up = _upload_photo(client, secrets.token_bytes(700), secrets.token_bytes(90))
+    m = new_model(client, colours=[{"key": "untagged", "sizes": [{"label": "M", "qty": 3}]}], photos=[_photo(up)])
+    nc = next(c for c in m["colours"] if c["key"] == "untagged")
+    assert client.post("/stock/adjust", json={"colour_id": nc["id"], "size_label": "M", "delta": -3}).json()["qty"] == 0
+
+    m = client.post(f"/stock/photos/{nc['photos'][0]['id']}/colour", json={"key": "green"}).json()
+    kept = next((c for c in m["colours"] if c["id"] == nc["id"]), None)
+    assert kept is not None and kept["untagged"] is True
+    assert kept["pieces"] == 0 and kept["photos"] == [] and kept["sizes"] == [{"label": "M", "qty": 0, "low": True}]
+    assert [len(c["photos"]) for c in m["colours"] if c["key"] == "green"] == [1]
+    # History and the size row survive, still on the No colour group (never relabelled).
+    assert _rows(
+        client, "SELECT delta, qty_after, reason FROM stock_movements WHERE colour_id = :c ORDER BY id", c=nc["id"]
+    ) == [(3, 3, "initial"), (-3, 0, "adjust")]
+    assert _rows(client, "SELECT size_label, qty FROM colour_sizes WHERE colour_id = :c", c=nc["id"]) == [("M", 0)]
+
+
+def test_unused_no_colour_group_is_still_cleaned_up(client):
+    up = _upload_photo(client, secrets.token_bytes(700), secrets.token_bytes(90))
+    m = new_model(client, colours=[], photos=[_photo(up)])
+    nc = next(c for c in m["colours"] if c["key"] == "untagged")
+    m = client.post(f"/stock/photos/{nc['photos'][0]['id']}/colour", json={"key": "green"}).json()
+    assert [c["key"] for c in m["colours"]] == ["green"]
+    assert _rows(client, "SELECT id FROM colours WHERE id = :c", c=nc["id"]) == []
+
+
+def test_remove_and_restore_photos_that_were_in_no_colour(client):
+    a, b = (_upload_photo(client, secrets.token_bytes(700), secrets.token_bytes(90)) for _ in range(2))
+    m = new_model(client, colours=[], photos=[_photo(a), _photo(b)])
+    nc = next(c for c in m["colours"] if c["key"] == "untagged")
+    pa, pb = (p["id"] for p in nc["photos"])
+
+    # A removed photo still belongs to No colour, so moving the last visible one keeps the group.
+    client.post(f"/stock/photos/{pa}/remove")
+    m = client.post(f"/stock/photos/{pb}/colour", json={"key": "green"}).json()
+    assert any(c["id"] == nc["id"] for c in m["colours"])
+    m = client.post(f"/stock/photos/{pa}/restore").json()
+    assert [p["id"] for p in next(c for c in m["colours"] if c["id"] == nc["id"])["photos"]] == [pa]
+
+    # A photo that was moved out of No colour can be removed and restored in its new colour.
+    m = client.post(f"/stock/photos/{pb}/remove").json()
+    assert all(p["id"] != pb for c in m["colours"] for p in c["photos"])
+    m = client.post(f"/stock/photos/{pb}/restore").json()
+    assert [p["id"] for p in next(c for c in m["colours"] if c["key"] == "green")["photos"]] == [pb]
+
+
+def test_upload_preview_for_drafts(client):
+    import httpx
+
+    up = client.post("/uploads/photo", json={"bytes": 1000, "thumb_bytes": 100}).json()
+    body = secrets.token_bytes(1000)
+    assert httpx.put(up["put_url"], content=body, headers={"Content-Type": "image/jpeg"}, timeout=60).status_code == 200
+    used = _upload_photo(client, secrets.token_bytes(700), secrets.token_bytes(90))
+    new_model(client, colours=[], photos=[_photo(used)])  # attached: must be left out
+
+    ids = f"{up['upload_id']},{up['thumb_upload_id']},{used['upload_id']},999999999"
+    r = client.get("/uploads/preview", params={"ids": ids})
+    assert r.status_code == 200, r.text
+    got = r.json()
+    assert [(x["upload_id"], x["exists"]) for x in got] == [(up["upload_id"], True), (up["thumb_upload_id"], False)]
+    assert httpx.get(got[0]["url"], timeout=60).content == body
+
+    assert client.get("/uploads/preview", params={"ids": "a,b"}).status_code == 422
+    assert client.get("/uploads/preview", params={"ids": ",".join(str(i) for i in range(1, 62))}).status_code == 422
