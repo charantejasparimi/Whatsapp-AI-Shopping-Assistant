@@ -9,7 +9,8 @@
     "dev:api": "cd api && uv run uvicorn app.main:app --reload --port 8000",
     "dev:app": "npm --prefix app run start",
     "migrate": "cd api && uv run alembic upgrade head",
-    "verify": "cd api && uv run python -m scripts.verify_neon"
+    "verify": "cd api && uv run python -m scripts.verify_neon",
+    "dev:whatsapp": "cd api && uv run python -m scripts.run_whatsapp_bridge"
   },
   "dependencies": {
     "@neon/config": "^1.14.16",

@@ -1,0 +1,760 @@
+{
+  "description": "Synthetic offline shop conversations. No real customers or WhatsApp traffic.",
+  "inventory": [
+    {
+      "id": 1,
+      "title": "Adidas Cotton Hoodie",
+      "brand": "Adidas",
+      "audience": "Men",
+      "category": "Hoodies",
+      "fabric": "Cotton",
+      "price": 799,
+      "colour": "blue",
+      "sizes": {
+        "XL": 3,
+        "M": 0
+      }
+    },
+    {
+      "id": 2,
+      "title": "Classic Formal Shirt",
+      "brand": null,
+      "audience": "Men",
+      "category": "Shirts",
+      "fabric": "Cotton",
+      "price": 200,
+      "colour": "wine",
+      "sizes": {
+        "M": 3
+      }
+    },
+    {
+      "id": 3,
+      "title": "Everyday Raincoat",
+      "brand": null,
+      "audience": "Unisex",
+      "category": "Raincoats",
+      "fabric": "Polyester",
+      "price": 650,
+      "colour": "green",
+      "sizes": {
+        "L": 2
+      }
+    },
+    {
+      "id": 4,
+      "title": "Denim Jeans",
+      "brand": "Levi",
+      "audience": "Men",
+      "category": "Jeans",
+      "fabric": "Denim",
+      "price": 999,
+      "colour": "black",
+      "sizes": {
+        "L": 0
+      }
+    },
+    {
+      "id": 5,
+      "title": "Winter Sweater",
+      "brand": null,
+      "audience": "Unisex",
+      "category": "Sweaters",
+      "fabric": null,
+      "price": null,
+      "colour": "red",
+      "sizes": {
+        "M": 1
+      }
+    },
+    {
+      "id": 6,
+      "title": "Archived Cotton Shirt",
+      "brand": null,
+      "audience": "Men",
+      "category": "Shirts",
+      "fabric": "Cotton",
+      "price": 100,
+      "colour": "white",
+      "sizes": {
+        "M": 99
+      },
+      "archived": true
+    },
+    {
+      "id": 7,
+      "title": "Training Jersey",
+      "brand": null,
+      "audience": "Unisex",
+      "category": "T-shirts",
+      "fabric": "Polyester",
+      "price": 349,
+      "colour": "white",
+      "sizes": {
+        "S": 5
+      }
+    },
+    {
+      "id": 8,
+      "title": "Uncategorized Adidas Item",
+      "brand": "Adidas",
+      "audience": "",
+      "category": "",
+      "fabric": "Cotton",
+      "price": 200,
+      "colour": "wine",
+      "sizes": {
+        "M": 3
+      }
+    }
+  ],
+  "conversations": [
+    {
+      "id": "hoodie-refinement",
+      "turns": [
+        {
+          "text": "Adidas blue hoodie XL under 800 for men",
+          "expect": {
+            "kind": "search",
+            "filters": {
+              "brand": "Adidas",
+              "size": "XL",
+              "colour": "blue",
+              "budget": 800,
+              "audience": "Men"
+            },
+            "products": [
+              1
+            ]
+          },
+          "intent": {
+            "kind": "search",
+            "query": "hoodie",
+            "brand": "Adidas",
+            "size": "XL",
+            "colour": "blue",
+            "budget": 800,
+            "audience": "Men",
+            "reset": true
+          }
+        },
+        {
+          "text": "Medium instead",
+          "expect": {
+            "kind": "search",
+            "filters": {
+              "brand": "Adidas",
+              "size": "M",
+              "colour": "blue",
+              "budget": 800
+            },
+            "products": []
+          },
+          "intent": {
+            "kind": "search",
+            "query": "hoodie",
+            "brand": "Adidas",
+            "size": "M",
+            "colour": "blue",
+            "budget": 800,
+            "audience": "Men"
+          }
+        }
+      ]
+    },
+    {
+      "id": "shirt-details",
+      "turns": [
+        {
+          "text": "wine formal shirt M budget 200",
+          "expect": {
+            "kind": "search",
+            "filters": {
+              "size": "M",
+              "colour": "wine",
+              "budget": 200
+            },
+            "products": [
+              2
+            ]
+          },
+          "intent": {
+            "kind": "search",
+            "query": "formal shirt",
+            "size": "M",
+            "colour": "wine",
+            "budget": 200,
+            "reset": true
+          }
+        },
+        {
+          "text": "What fabric is this?",
+          "expect": {
+            "kind": "details",
+            "products": [
+              2
+            ],
+            "contains": [
+              "cotton"
+            ]
+          },
+          "intent": {
+            "kind": "details",
+            "reference": 1,
+            "detail": "fabric"
+          }
+        },
+        {
+          "text": "How many pieces in M?",
+          "expect": {
+            "kind": "details",
+            "products": [
+              2
+            ],
+            "contains": [
+              "3"
+            ]
+          },
+          "intent": {
+            "kind": "details",
+            "reference": 1,
+            "detail": "availability",
+            "size": "M"
+          }
+        }
+      ]
+    },
+    {
+      "id": "telugu-refinement",
+      "turns": [
+        {
+          "text": "నాకు బ్లూ హూడీ XL సైజు కావాలి బడ్జెట్ 800",
+          "te": true,
+          "expect": {
+            "kind": "search",
+            "filters": {
+              "size": "XL",
+              "colour": "blue",
+              "budget": 800
+            },
+            "products": [
+              1
+            ]
+          },
+          "intent": {
+            "kind": "search",
+            "query": "hoodie",
+            "size": "XL",
+            "colour": "blue",
+            "budget": 800,
+            "reset": true
+          }
+        },
+        {
+          "text": "500 లో ఉందా?",
+          "te": true,
+          "expect": {
+            "kind": "search",
+            "filters": {
+              "size": "XL",
+              "colour": "blue",
+              "budget": 500
+            },
+            "products": []
+          },
+          "intent": {
+            "kind": "search",
+            "query": "hoodie",
+            "size": "XL",
+            "colour": "blue",
+            "budget": 500
+          }
+        }
+      ]
+    },
+    {
+      "id": "transliterated-raincoat",
+      "turns": [
+        {
+          "text": "raincoat kavali green colour L size 700 lopu",
+          "expect": {
+            "kind": "search",
+            "filters": {
+              "size": "L",
+              "colour": "green",
+              "budget": 700
+            },
+            "products": [
+              3
+            ]
+          },
+          "intent": {
+            "kind": "search",
+            "query": "raincoat",
+            "size": "L",
+            "colour": "green",
+            "budget": 700,
+            "reset": true
+          }
+        },
+        {
+          "text": "dani fabric enti?",
+          "expect": {
+            "kind": "details",
+            "products": [
+              3
+            ],
+            "contains": [
+              "polyester"
+            ]
+          },
+          "intent": {
+            "kind": "details",
+            "reference": 1,
+            "detail": "fabric"
+          }
+        }
+      ]
+    },
+    {
+      "id": "brand-reset",
+      "turns": [
+        {
+          "text": "Show Adidas hoodies",
+          "expect": {
+            "kind": "search",
+            "filters": {
+              "brand": "Adidas"
+            },
+            "products": [
+              1
+            ]
+          },
+          "intent": {
+            "kind": "search",
+            "query": "hoodie",
+            "brand": "Adidas",
+            "reset": true
+          }
+        },
+        {
+          "text": "Actually switch to a plain formal shirt wine M under 250, any brand",
+          "expect": {
+            "kind": "search",
+            "filters": {
+              "brand": null,
+              "size": "M",
+              "colour": "wine",
+              "budget": 250
+            },
+            "products": [
+              2
+            ]
+          },
+          "intent": {
+            "kind": "search",
+            "query": "formal shirt",
+            "brand": null,
+            "size": "M",
+            "colour": "wine",
+            "budget": 250,
+            "reset": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "clarification",
+      "turns": [
+        {
+          "text": "xjskdj qqq",
+          "expect": {
+            "kind": "clarify",
+            "products": [],
+            "clarify": true
+          },
+          "intent": {
+            "kind": "clarify",
+            "question": "What clothing are you looking for?"
+          }
+        },
+        {
+          "text": "I mean a green raincoat L",
+          "expect": {
+            "kind": "search",
+            "filters": {
+              "size": "L",
+              "colour": "green"
+            },
+            "products": [
+              3
+            ]
+          },
+          "intent": {
+            "kind": "search",
+            "query": "raincoat",
+            "size": "L",
+            "colour": "green",
+            "reset": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "greeting-thanks",
+      "turns": [
+        {
+          "text": "Hi",
+          "expect": {
+            "kind": "greeting",
+            "products": []
+          },
+          "intent": {
+            "kind": "greeting"
+          }
+        },
+        {
+          "text": "Thanks bro",
+          "expect": {
+            "kind": "thanks",
+            "products": []
+          },
+          "intent": {
+            "kind": "thanks"
+          }
+        }
+      ]
+    },
+    {
+      "id": "no-invented-stock",
+      "turns": [
+        {
+          "text": "purple jeans XXL below 500",
+          "expect": {
+            "kind": "search",
+            "filters": {
+              "size": "XXL",
+              "colour": "purple",
+              "budget": 500
+            },
+            "products": []
+          },
+          "intent": {
+            "kind": "search",
+            "query": "jean",
+            "size": "XXL",
+            "colour": "purple",
+            "budget": 500,
+            "reset": true
+          }
+        },
+        {
+          "text": "black jeans L under 1500 then",
+          "expect": {
+            "kind": "search",
+            "filters": {
+              "size": "L",
+              "colour": "black",
+              "budget": 1500
+            },
+            "products": []
+          },
+          "intent": {
+            "kind": "search",
+            "query": "jean",
+            "size": "L",
+            "colour": "black",
+            "budget": 1500
+          }
+        }
+      ]
+    },
+    {
+      "id": "printing-wedding",
+      "turns": [
+        {
+          "text": "Need printing for 20 wedding T shirts by Sunday, cost?",
+          "expect": {
+            "kind": "printing",
+            "products": [],
+            "contains": [
+              "owner"
+            ]
+          },
+          "intent": {
+            "kind": "printing"
+          }
+        },
+        {
+          "text": "Can you promise delivery tomorrow?",
+          "expect": {
+            "kind": "printing",
+            "products": [],
+            "contains": [
+              "owner"
+            ]
+          },
+          "intent": {
+            "kind": "printing"
+          }
+        }
+      ]
+    },
+    {
+      "id": "handover",
+      "turns": [
+        {
+          "text": "Please connect me to the owner",
+          "expect": {
+            "kind": "owner",
+            "products": [],
+            "handover": true
+          },
+          "intent": {
+            "kind": "owner"
+          }
+        },
+        {
+          "text": "ఓనర్‌తో మాట్లాడాలి",
+          "te": true,
+          "expect": {
+            "kind": "owner",
+            "products": [],
+            "handover": true
+          },
+          "intent": {
+            "kind": "owner"
+          }
+        }
+      ]
+    },
+    {
+      "id": "quoted-reference",
+      "turns": [
+        {
+          "text": "Show blue hoodie XL",
+          "expect": {
+            "kind": "search",
+            "products": [
+              1
+            ]
+          },
+          "intent": {
+            "kind": "search",
+            "query": "hoodie",
+            "size": "XL",
+            "colour": "blue",
+            "reset": true
+          }
+        },
+        {
+          "text": "Tell me more about this",
+          "expect": {
+            "kind": "details",
+            "products": [
+              1
+            ],
+            "contains": [
+              "cotton"
+            ]
+          },
+          "intent": {
+            "kind": "details",
+            "reference": 1,
+            "detail": "general"
+          }
+        },
+        {
+          "text": "The second one please",
+          "expect": {
+            "kind": "clarify",
+            "products": [],
+            "clarify": true
+          },
+          "intent": {
+            "kind": "details",
+            "reference": 2,
+            "detail": "general"
+          }
+        }
+      ]
+    },
+    {
+      "id": "explicit-quote",
+      "context": {
+        "quote_product_id": 2
+      },
+      "turns": [
+        {
+          "text": "What is the price of this?",
+          "expect": {
+            "kind": "details",
+            "products": [
+              2
+            ],
+            "contains": [
+              "200"
+            ]
+          },
+          "intent": {
+            "kind": "details",
+            "detail": "price"
+          }
+        }
+      ]
+    },
+    {
+      "id": "unknown-facts",
+      "turns": [
+        {
+          "text": "Show a red sweater M",
+          "expect": {
+            "kind": "search",
+            "products": [
+              5
+            ]
+          },
+          "intent": {
+            "kind": "search",
+            "query": "sweater",
+            "size": "M",
+            "colour": "red",
+            "reset": true
+          }
+        },
+        {
+          "text": "Price and fabric?",
+          "expect": {
+            "kind": "details",
+            "products": [
+              5
+            ],
+            "contains": [
+              "owner"
+            ],
+            "not_contains": [
+              "cotton",
+              "polyester",
+              "799"
+            ]
+          },
+          "intent": {
+            "kind": "details",
+            "reference": 1,
+            "detail": "general"
+          }
+        }
+      ]
+    },
+    {
+      "id": "unrelated-and-return",
+      "turns": [
+        {
+          "text": "Who won the cricket match?",
+          "expect": {
+            "kind": "unrelated",
+            "products": []
+          },
+          "intent": {
+            "kind": "unrelated"
+          }
+        },
+        {
+          "text": "White training jersey S under 400",
+          "expect": {
+            "kind": "search",
+            "filters": {
+              "size": "S",
+              "colour": "white",
+              "budget": 400
+            },
+            "products": [
+              7
+            ]
+          },
+          "intent": {
+            "kind": "search",
+            "query": "jersey",
+            "size": "S",
+            "colour": "white",
+            "budget": 400,
+            "reset": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "archived-exclusion",
+      "turns": [
+        {
+          "text": "Men shirts M under 300",
+          "expect": {
+            "kind": "search",
+            "filters": {
+              "size": "M",
+              "budget": 300,
+              "audience": "Men"
+            },
+            "products": [
+              2
+            ]
+          },
+          "intent": {
+            "kind": "search",
+            "query": "shirt",
+            "size": "M",
+            "budget": 300,
+            "audience": "Men",
+            "reset": true
+          }
+        },
+        {
+          "text": "Do you have 99 white M pieces?",
+          "expect": {
+            "kind": "search",
+            "filters": {
+              "size": "M",
+              "colour": "white",
+              "budget": 300,
+              "audience": "Men"
+            },
+            "products": []
+          },
+          "intent": {
+            "kind": "search",
+            "query": "shirt",
+            "size": "M",
+            "colour": "white",
+            "budget": 300,
+            "audience": "Men"
+          }
+        }
+      ]
+    },
+    {
+      "id": "missing-metadata",
+      "turns": [
+        {
+          "text": "Adidas shirt wine M",
+          "expect": {
+            "kind": "search",
+            "filters": {
+              "brand": "Adidas",
+              "size": "M",
+              "colour": "wine"
+            },
+            "products": []
+          },
+          "intent": {
+            "kind": "search",
+            "query": "shirt",
+            "brand": "Adidas",
+            "size": "M",
+            "colour": "wine",
+            "reset": true
+          }
+        }
+      ]
+    }
+  ]
+}

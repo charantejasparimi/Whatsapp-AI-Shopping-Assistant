@@ -15,7 +15,8 @@ Test at phone size: Expo Go on a phone, or the browser at 375 px wide. Switch to
 | `656294f` | Photo-first Add stock: each photo can get a colour, or none. The chooser, WhatsApp-post paste and collage were removed. |
 | `0bf6594` | Orders: tailoring and printing orders, customers, payments (advance and balance), status steps, reference photos. |
 | `0c18747` | Fixes from [fix.md](fix.md): quantities kept when photos change colour, stock history kept, Save locks the form, drafts survive a refresh, faster sizes, "Quantity not entered". |
-| *(this commit)* | Phase 7: Order statistics screen (Stats tab), `/stats/orders` and `/stats/stock`, and a plain-SQL check script. |
+| `f38b3fa` | Phase 7: Order statistics screen (Stats tab), `/stats/orders` and `/stats/stock`, and a plain-SQL check script. |
+| `2192c9c` + this commit | Phase 8: Downloads — stock list (Excel/PDF), catalogue PDF, photos ZIP, orders list (Excel/PDF). Safer test clean-up. |
 
 ---
 
@@ -209,7 +210,7 @@ These are the four required fixes from [fix.md](fix.md), plus two of its suggest
 - In printing orders, telling shop-supplied garments apart from the customer's own, so printing a customer's T-shirt doesn't reduce shop stock.
 - The WhatsApp bridge notes (Baileys projects) are kept in fix.md for the WhatsApp phase.
 
-## 5. Order statistics, Phase 7 (this commit)
+## 5. Order statistics, Phase 7 (`f38b3fa`)
 
 **What it does:** the Order statistics screen from the design. Open it from the new **Stats** tab on the Orders list, next to Tailoring and Printing.
 
@@ -257,10 +258,92 @@ These are the four required fixes from [fix.md](fix.md), plus two of its suggest
 - **API tests:** 35 fast tests pass. 4 tests against Neon pass: exact month figures from backdated data, an order made at 23:30 IST counting in the right month, removed payments and archived orders excluded, stock figures, and bad months returning 422.
 - Typecheck, lint and the web export pass. The sample orders were deleted afterwards.
 
+## 6. Downloads, Phase 8 (`2192c9c` and this commit)
+
+**What it does:** the Download screen from the design. Open it with the **download icon** in the orange Stock header or the blue Orders header. Files are made in the app's current language, English or Telugu.
+
+| Card | Buttons | File |
+|---|---|---|
+| **Stock list** | Excel / PDF | Every model × colour × size with quantities. Excel adds a Summary sheet per clothing type. Low sizes are highlighted, and "Quantity not entered" shows where no sizes exist. |
+| **Catalogue with photos** | PDF / Share, plus "Catalogue of one model only" | A cover page, then one page per model: name (and the other-language name), brand/code/fabric, a price badge or "market price", and for each colour its sizes in stock plus 2-column photos. Made to send to customers on WhatsApp. |
+| **All photos** | ZIP / One model only | Folders `Brand/Model (code)/Colour/photo-1.jpg`, full-size photos. |
+| **Orders list** | Excel / PDF, with an Open orders / All orders toggle | Customer, phone, item, type, stage, due date (red when overdue), total, paid, balance, with totals. |
+
+- Each button shows **Making file…**, then **Ready · 30 KB** with **Open** (or **Share**). On a failure it shows "Could not make the file." with **Try again**.
+- On a phone, Open and Share download the file and open the share sheet, so you can send it on WhatsApp. On the web it downloads in the browser.
+- **Recent downloads** lists the last 10. Their links last 1 hour.
+- **Shop name:** set `SHOP_NAME` in `.env.local` to print the shop name on the PDF headers and the catalogue cover. Today the cover shows only "Catalogue" and the date.
+
+**API**
+- `POST /exports {kind, lang, model_id?, orders?}` returns 202 `{id, status: "queued"}`. `kind` is one of `stock_xlsx`, `stock_pdf`, `catalogue_pdf`, `photos_zip`, `orders_xlsx`, `orders_pdf`.
+- `GET /exports/{id}` returns `{status: queued|running|done|failed, filename, bytes, url}`. `url` is a signed download link, valid for 1 hour.
+- `GET /exports?limit=10` lists recent exports.
+- Database: migration `0007_exports`, already applied to Neon.
+- **PDFs** are made with WeasyPrint, using the Noto Sans Telugu and Inter fonts bundled in `api/app/fonts`. **Excel** files use openpyxl.
+- **Deploying:** on the server, WeasyPrint needs `libpango-1.0-0`, `libpangoft2-1.0-0`, `libharfbuzz-subset0` and `fontconfig`.
+- **Bucket errors:** the Neon bucket sometimes returns a short-lived 500, so the export jobs retry reads and writes. A photo whose file is missing is skipped: in the ZIP it is left out, and in the catalogue it shows "photos coming soon".
+
+**Test**
+1. Stock → **download icon** opens the Download screen. Switch to **తెలుగు**.
+2. Tap **Excel** and **PDF** on Stock list, **PDF** on Catalogue, **ZIP** on All photos, and **Excel** and **PDF** on Orders list. Each shows "Making file…", then Ready with a size.
+3. Open each file:
+   - **Excel files:** the headers are in Telugu, the sizes and pieces match the stock screen, and the orders' balance equals total minus paid.
+   - **Stock and orders PDFs:** the Telugu letters are joined correctly (no broken vowel signs), and there are page numbers.
+   - **Catalogue PDF:** one page per model, with each colour's photos under its colour and "photos coming soon" where a colour has none.
+   - **ZIP:** a folder per brand, model and colour.
+4. **One model only:** use it on All photos and on Catalogue. Only that model is in the file.
+5. **All orders:** switch to All orders and make the Excel. Delivered orders are included.
+6. **On a phone (Expo Go):** Share on the catalogue opens the share sheet, and WhatsApp can send the PDF.
+7. **Failure:** with the API stopped, a download fails with "Could not make the file." and Try again works once the API is back.
+
+**Checked here**
+- In the browser at 375×812 in Telugu, all six buttons made their files.
+- I downloaded and opened each one:
+  - **Stock Excel:** Telugu headers, plus a Summary sheet.
+  - **Orders Excel:** the test order with total 12000, paid 4000, balance 8000.
+  - **Stock PDF and orders PDF:** 1 page each.
+  - **Catalogue PDF:** 4 pages.
+  - **Photos ZIP:** brand/model/colour folders.
+- Each download has the right file name, set by the download link's `Content-Disposition`.
+- Telugu PDF pages were rendered to images and checked by eye: words like స్టాక్ జాబితా and నారో ఫిట్ జాగర్స్ are shaped correctly.
+- **Tests:** 16 PDF tests pass in English and Telugu. The exports tests against Neon cover all six kinds, one-model-only, bad input, and a failed job.
+
+**Fixed while testing**
+- **Test clean-up deleted other people's photos.** The orders and exports tests deleted *every* upload created while they ran, so running them while someone added stock could delete real photos. They now delete only the uploads and exports they created themselves (`tests/conftest.py`, `track_owned`).
+- **Running the database tests:** don't run them against the live shop database while the owner is using the app. A Neon test branch is safer.
+- **Error message:** the Download screen shows "Could not make the file." instead of the server's technical error.
+
 ## Known limits
 
 - **Speed from this laptop:** each database call to Neon takes about 0.7 s, so Save model and Change colour take 15–20 s here. The screen updates when the server answers; reload if you are unsure. On a server in US East (Ohio), next to Neon, this should be about a second.
 - **Not tried on a real phone yet:** the camera, gallery and the phone's own photo compression have only been tested in Expo web.
 - **No login:** anyone with the API address can change data. Add a shop key or PIN before deploying.
-- **Downloads** (Phase 8) and the APK (Phase 9) are not built yet. `GET /stats/stock` has no screen yet.
+- **The APK and deploying to Render** (Phase 9) are not done yet. `GET /stats/stock` has no screen yet.
 - **Payment sheet closes slowly in the browser:** after saving a payment, the sheet's closing animation can take a moment on the web. Check that it closes on a phone.
+
+## WhatsApp approved test contacts
+
+- Added a database-backed contact manager under Home → WhatsApp with optional names, phone validation/normalization, editing, enable/disable and confirmed removal.
+- Up to three contacts can be enabled. Duplicate normalized numbers are rejected; disabled entries do not consume a slot. No numbers are prefilled.
+- Applied migration `0008_whatsapp_contacts`; existing stock/photo/size/order counts were checked before and after and remained unchanged.
+- Added English and Telugu labels. The existing owner-access guard protects the API, and contact responses are private with no caching.
+- Automatic replies remain unimplemented/off. Saving contacts does not send a WhatsApp message or start the assistant.
+- Validation: 29 pairing/contact rule tests and 2 isolated PostgreSQL integration tests passed; TypeScript, Expo lint and web export passed; mobile browser CRUD checks passed.
+
+## 7. Stock screen tidy-up (uncommitted)
+
+- **Brand filter is now a dropdown** (Stock list). It opens the same searchable sheet as "Clothing type". The first row, "All brands", clears the filter. The "Low stock" chip sits next to it. Both filter sheets now say "All brands" / "All clothing types" instead of "Not set".
+- **Item page: the size box is hidden** until you tap "+ Add size". Type the size and tap Add size; the box closes after the size is added. The × closes it without adding.
+- Test: Stock → Brand → pick Puma → only Puma items show; pick "All brands" → all items show. Open an item → only the sizes and a "+ Add size" button show; tap it → box appears; add "L" → it shows as a new tile.
+
+## WhatsApp messaging and self-chat test mode
+
+- Added separate owner controls for automatic replies and self-chat testing, both off by default; migration `0009_whatsapp_agent` stores settings and bounded conversations.
+- Only enabled approved direct contacts reach the message handler. Groups, status, unknown contacts and unresolved identities are excluded. Self-chat requires its explicit test switch.
+- Shows and retains only the latest ten message records per test chat; no full-history import is requested. Supplied history/append records never trigger replies.
+- Added greeting and assistant/owner choice, text clothing search using current quantities/prices, optional existing product photos, printing/custom enquiry prompts, owner handover/resume and ten-minute inactivity expiry.
+- Added duplicate suppression, persisted pre-send bot IDs to prevent self-chat loops, cancellation checks and a fresh send permit before each text/image. No arbitrary-recipient send API exists.
+- Incoming image/voice analysis and reservations/checkout remain outside this text-test slice. Sent status is not recipient-read confirmation.
+- Validation: 23 bridge tests, 33 focused API/rule tests, isolated PostgreSQL conversation-flow test, current-database catalogue read, live AI filter extraction, mobile mocked controls/history checks, TypeScript/lint and web export passed. No real WhatsApp messages were sent by tests.
+
+- Local deployment verified: migration applied without changing existing stock/photo/size/order counts; updated bridge reconnected using saved credentials, messaging_ready=true. Live mobile controls loaded with both switches off. No real messages sent.

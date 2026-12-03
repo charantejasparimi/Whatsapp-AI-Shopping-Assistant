@@ -15,6 +15,8 @@ from app.stats import router as stats_router
 from app.stock import router as stock_router
 from app.uploads import router as uploads_router
 from app.whatsapp import router as whatsapp_router
+from app.whatsapp_contacts import router as whatsapp_contacts_router
+from app.whatsapp_agent import owner as whatsapp_agent_router, internal as whatsapp_internal_router
 
 log = logging.getLogger("shop.api")
 settings = get_settings()
@@ -33,6 +35,9 @@ app.include_router(orders_router)
 app.include_router(uploads_router)
 app.include_router(ai_router)
 app.include_router(whatsapp_router)
+app.include_router(whatsapp_contacts_router)
+app.include_router(whatsapp_agent_router)
+app.include_router(whatsapp_internal_router)
 app.include_router(exports_router)
 
 

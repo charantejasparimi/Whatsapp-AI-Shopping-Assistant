@@ -11,7 +11,7 @@ import { CatalogSelect } from '@/components/catalog-select';
 import { StockTabs } from '@/components/stock-tabs';
 import { SideScreen } from '@/components/side-screen';
 import { Txt } from '@/components/txt';
-import { rupees, titleOf, stockOptionName, useStockOptions, useArchive, useBrands, useModels, useSummary, type StockModel } from '@/lib/stock';
+import { rupees, titleOf, stockOptionName, useStockOptions, useArchive, useBrands, useModels, useSummary, type StockModel, type StockOption } from '@/lib/stock';
 import { colors, fontFamily } from '@/theme';
 
 export default function StockList() {
@@ -31,6 +31,10 @@ export default function StockList() {
 
   const summary = useSummary();
   const brands = useBrands();
+  // Brands use the same searchable sheet as clothing type; "Not set" there means all brands.
+  const brandOptions: StockOption[] = (brands.data ?? []).map((b) => ({
+    id: b.id, kind: 'category', name_en: b.name_en, name_te: b.name_te, audience_id: null, active: true, sort: 0,
+  }));
   const models = useModels({ q: query, brandId, low, audienceId, categoryId });
 
   // "Model archived · Undo" for 8 seconds after archiving from the edit screen.
@@ -84,16 +88,17 @@ export default function StockList() {
         </View>
       </View>
 
-      <View>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
-          <Chip label={t('catalog.allBrands')} on={brandId === null && !low} onPress={() => (setBrandId(null), setLow(false))} />
-          {(brands.data ?? []).map((b) => (
-            <Chip key={b.id} label={b.name_en} on={brandId === b.id} onPress={() => setBrandId(brandId === b.id ? null : b.id)} />
-          ))}
-          {s && s.low_models > 0 ? (
+      <View style={styles.brandRow}>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <CatalogSelect label={t('catalog.brand')} options={brandOptions} selectedId={brandId}
+            selectedLabel={brandOptions.find((b) => b.id === brandId)?.name_en ?? t('catalog.allBrands')}
+            onSelect={(o) => setBrandId(o?.id ?? null)} noneLabel={t('catalog.allBrands')} />
+        </View>
+        {s && s.low_models > 0 ? (
+          <View style={{ paddingTop: 22 }}>
             <Chip label={t('stock.lowChip', { count: s.low_models })} on={low} warn onPress={() => setLow(!low)} />
-          ) : null}
-        </ScrollView>
+          </View>
+        ) : null}
       </View>
 
       <View>
@@ -105,7 +110,7 @@ export default function StockList() {
         <View style={{ paddingHorizontal: 20, paddingBottom: 12 }}>
           <CatalogSelect label={t('catalog.category')} options={categories} selectedId={categoryId}
             selectedLabel={selectedCategory ? stockOptionName(selectedCategory, i18n.language) : t('catalog.allCategories')}
-            onSelect={(o) => setCategoryId(o?.id ?? null)} />
+            onSelect={(o) => setCategoryId(o?.id ?? null)} noneLabel={t('catalog.allCategories')} />
         </View>
       </View>
 
@@ -251,6 +256,7 @@ function ModelRow({ m }: { m: StockModel }) {
 }
 
 const styles = StyleSheet.create({
+  brandRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, paddingHorizontal: 20, paddingBottom: 8 },
   downloadBtn: { width: 48, height: 48, borderRadius: 14, backgroundColor: 'rgba(255,255,255,0.22)', alignItems: 'center', justifyContent: 'center' },
   searchWrap: { paddingHorizontal: 20, paddingTop: 14, paddingBottom: 10 },
   search: {

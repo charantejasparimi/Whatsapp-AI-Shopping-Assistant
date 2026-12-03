@@ -18,10 +18,12 @@ type Props = {
   createKind?: 'category' | 'fabric';
   audienceId?: number | null;
   check?: boolean;
+  /** Text of the first row (choose nothing). Filters pass e.g. "All brands". */
+  noneLabel?: string;
 };
 
 // A searchable sheet gives long lists a generous touch target on phones and web.
-export function CatalogSelect({ label, options, selectedLabel, selectedId, onSelect, onOther, createKind, audienceId, check }: Props) {
+export function CatalogSelect({ label, options, selectedLabel, selectedId, onSelect, onOther, createKind, audienceId, check, noneLabel }: Props) {
   const { t, i18n } = useTranslation();
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
@@ -63,7 +65,7 @@ export function CatalogSelect({ label, options, selectedLabel, selectedId, onSel
             editable={!create.isPending} style={[styles.search, { fontFamily: fontFamily(i18n.language, 400) }]} />
           <ScrollView style={{ maxHeight: 300 }} contentContainerStyle={{ gap: 6 }} keyboardShouldPersistTaps="handled">
             <Pressable accessibilityRole="button" disabled={create.isPending} onPress={() => choose(null)} style={styles.option}>
-              <Txt style={{ color: colors.muted }}>{t('catalog.notSet')}</Txt>
+              <Txt style={{ color: colors.muted }}>{noneLabel ?? t('catalog.notSet')}</Txt>
             </Pressable>
             {filtered.map((option) => <Pressable key={option.id} accessibilityRole="button" accessibilityState={{ selected: selectedId === option.id }}
               disabled={create.isPending} onPress={() => choose(option)} style={[styles.option, selectedId === option.id && styles.selected]}>

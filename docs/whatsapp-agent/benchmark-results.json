@@ -1,0 +1,1437 @@
+{
+  "mode": "live-ai",
+  "metadata": {
+    "generated_at_utc": "2026-12-03T18:25:59.292745+00:00",
+    "fixture_sha256": "937997dd517d0f30473b70056cac5ed18f51b6111f4794e42b9e21f53da6aa27",
+    "model": "openai/gpt-oss-120b",
+    "extractor_max_completion_tokens": 400
+  },
+  "label": "current engine live AI baseline",
+  "metrics": {
+    "conversations": 16,
+    "turns": 32,
+    "passed": 3,
+    "intent_passed": 7,
+    "filter_passed": "3/15",
+    "context_passed": "1/7",
+    "adapter_guards_passed": 6,
+    "products_passed": 21,
+    "clarify_passed": "0/2",
+    "detected_grounding_violations": 0,
+    "errors": 0,
+    "latency_p50_ms": 152.55,
+    "latency_p95_ms": 1043.41
+  },
+  "turns": [
+    {
+      "scenario": "hoodie-refinement",
+      "turn": 1,
+      "passed": false,
+      "failures": [
+        "filters"
+      ],
+      "intent_passed": true,
+      "filter_passed": false,
+      "products_passed": true,
+      "clarify_expected": false,
+      "filter_expected": true,
+      "context_expected": false,
+      "clarify_passed": true,
+      "actual_products": [
+        1
+      ],
+      "expected_products": [
+        1
+      ],
+      "detected_grounding_violations": 0,
+      "latency_ms": 2119.890262001718,
+      "error": null
+    },
+    {
+      "scenario": "hoodie-refinement",
+      "turn": 2,
+      "passed": false,
+      "failures": [
+        "filters"
+      ],
+      "intent_passed": true,
+      "filter_passed": false,
+      "products_passed": true,
+      "clarify_expected": false,
+      "filter_expected": true,
+      "context_expected": true,
+      "clarify_passed": true,
+      "actual_products": [],
+      "expected_products": [],
+      "detected_grounding_violations": 0,
+      "latency_ms": 891.9167590029247,
+      "error": null
+    },
+    {
+      "scenario": "shirt-details",
+      "turn": 1,
+      "passed": false,
+      "failures": [
+        "filters"
+      ],
+      "intent_passed": true,
+      "filter_passed": false,
+      "products_passed": true,
+      "clarify_expected": false,
+      "filter_expected": true,
+      "context_expected": false,
+      "clarify_passed": true,
+      "actual_products": [
+        2
+      ],
+      "expected_products": [
+        2
+      ],
+      "detected_grounding_violations": 0,
+      "latency_ms": 1043.4147269988898,
+      "error": null
+    },
+    {
+      "scenario": "shirt-details",
+      "turn": 2,
+      "passed": false,
+      "failures": [
+        "intent",
+        "products",
+        "facts"
+      ],
+      "intent_passed": false,
+      "filter_passed": true,
+      "products_passed": false,
+      "clarify_expected": false,
+      "filter_expected": false,
+      "context_expected": false,
+      "clarify_passed": true,
+      "actual_products": [],
+      "expected_products": [
+        2
+      ],
+      "detected_grounding_violations": 0,
+      "latency_ms": 843.2755879985052,
+      "error": null
+    },
+    {
+      "scenario": "shirt-details",
+      "turn": 3,
+      "passed": false,
+      "failures": [
+        "intent"
+      ],
+      "intent_passed": false,
+      "filter_passed": true,
+      "products_passed": true,
+      "clarify_expected": false,
+      "filter_expected": false,
+      "context_expected": false,
+      "clarify_passed": true,
+      "actual_products": [
+        2
+      ],
+      "expected_products": [
+        2
+      ],
+      "detected_grounding_violations": 0,
+      "latency_ms": 1092.5450809991162,
+      "error": null
+    },
+    {
+      "scenario": "telugu-refinement",
+      "turn": 1,
+      "passed": true,
+      "failures": [],
+      "intent_passed": true,
+      "filter_passed": true,
+      "products_passed": true,
+      "clarify_expected": false,
+      "filter_expected": true,
+      "context_expected": false,
+      "clarify_passed": true,
+      "actual_products": [
+        1
+      ],
+      "expected_products": [
+        1
+      ],
+      "detected_grounding_violations": 0,
+      "latency_ms": 970.3224650002085,
+      "error": null
+    },
+    {
+      "scenario": "telugu-refinement",
+      "turn": 2,
+      "passed": true,
+      "failures": [],
+      "intent_passed": true,
+      "filter_passed": true,
+      "products_passed": true,
+      "clarify_expected": false,
+      "filter_expected": true,
+      "context_expected": true,
+      "clarify_passed": true,
+      "actual_products": [],
+      "expected_products": [],
+      "detected_grounding_violations": 0,
+      "latency_ms": 714.0035060001537,
+      "error": null
+    },
+    {
+      "scenario": "transliterated-raincoat",
+      "turn": 1,
+      "passed": true,
+      "failures": [],
+      "intent_passed": true,
+      "filter_passed": true,
+      "products_passed": true,
+      "clarify_expected": false,
+      "filter_expected": true,
+      "context_expected": false,
+      "clarify_passed": true,
+      "actual_products": [
+        3
+      ],
+      "expected_products": [
+        3
+      ],
+      "detected_grounding_violations": 0,
+      "latency_ms": 930.1066279986117,
+      "error": null
+    },
+    {
+      "scenario": "transliterated-raincoat",
+      "turn": 2,
+      "passed": false,
+      "failures": [
+        "intent",
+        "products",
+        "facts"
+      ],
+      "intent_passed": false,
+      "filter_passed": true,
+      "products_passed": false,
+      "clarify_expected": false,
+      "filter_expected": false,
+      "context_expected": false,
+      "clarify_passed": true,
+      "actual_products": [],
+      "expected_products": [
+        3
+      ],
+      "detected_grounding_violations": 0,
+      "latency_ms": 819.7560020016681,
+      "error": null
+    },
+    {
+      "scenario": "brand-reset",
+      "turn": 1,
+      "passed": false,
+      "failures": [
+        "filters"
+      ],
+      "intent_passed": true,
+      "filter_passed": false,
+      "products_passed": true,
+      "clarify_expected": false,
+      "filter_expected": true,
+      "context_expected": false,
+      "clarify_passed": true,
+      "actual_products": [
+        1
+      ],
+      "expected_products": [
+        1
+      ],
+      "detected_grounding_violations": 0,
+      "latency_ms": 775.1424900015991,
+      "error": null
+    },
+    {
+      "scenario": "brand-reset",
+      "turn": 2,
+      "passed": false,
+      "failures": [
+        "intent",
+        "filters",
+        "products"
+      ],
+      "intent_passed": false,
+      "filter_passed": false,
+      "products_passed": false,
+      "clarify_expected": false,
+      "filter_expected": true,
+      "context_expected": true,
+      "clarify_passed": true,
+      "actual_products": [],
+      "expected_products": [
+        2
+      ],
+      "detected_grounding_violations": 0,
+      "latency_ms": 142.7082900008827,
+      "error": null
+    },
+    {
+      "scenario": "clarification",
+      "turn": 1,
+      "passed": false,
+      "failures": [
+        "intent",
+        "clarification"
+      ],
+      "intent_passed": false,
+      "filter_passed": true,
+      "products_passed": true,
+      "clarify_expected": true,
+      "filter_expected": false,
+      "context_expected": false,
+      "clarify_passed": false,
+      "actual_products": [],
+      "expected_products": [],
+      "detected_grounding_violations": 0,
+      "latency_ms": 635.5724450004345,
+      "error": null
+    },
+    {
+      "scenario": "clarification",
+      "turn": 2,
+      "passed": false,
+      "failures": [
+        "intent",
+        "filters",
+        "products"
+      ],
+      "intent_passed": false,
+      "filter_passed": false,
+      "products_passed": false,
+      "clarify_expected": false,
+      "filter_expected": true,
+      "context_expected": true,
+      "clarify_passed": true,
+      "actual_products": [],
+      "expected_products": [
+        3
+      ],
+      "detected_grounding_violations": 0,
+      "latency_ms": 131.15110799844842,
+      "error": null
+    },
+    {
+      "scenario": "greeting-thanks",
+      "turn": 1,
+      "passed": false,
+      "failures": [
+        "intent"
+      ],
+      "intent_passed": false,
+      "filter_passed": true,
+      "products_passed": true,
+      "clarify_expected": false,
+      "filter_expected": false,
+      "context_expected": false,
+      "clarify_passed": true,
+      "actual_products": [],
+      "expected_products": [],
+      "detected_grounding_violations": 0,
+      "latency_ms": 118.43284299902734,
+      "error": null
+    },
+    {
+      "scenario": "greeting-thanks",
+      "turn": 2,
+      "passed": false,
+      "failures": [
+        "intent"
+      ],
+      "intent_passed": false,
+      "filter_passed": true,
+      "products_passed": true,
+      "clarify_expected": false,
+      "filter_expected": false,
+      "context_expected": false,
+      "clarify_passed": true,
+      "actual_products": [],
+      "expected_products": [],
+      "detected_grounding_violations": 0,
+      "latency_ms": 115.5414729983022,
+      "error": null
+    },
+    {
+      "scenario": "no-invented-stock",
+      "turn": 1,
+      "passed": false,
+      "failures": [
+        "intent",
+        "filters"
+      ],
+      "intent_passed": false,
+      "filter_passed": false,
+      "products_passed": true,
+      "clarify_expected": false,
+      "filter_expected": true,
+      "context_expected": false,
+      "clarify_passed": true,
+      "actual_products": [],
+      "expected_products": [],
+      "detected_grounding_violations": 0,
+      "latency_ms": 162.4606129989843,
+      "error": null
+    },
+    {
+      "scenario": "no-invented-stock",
+      "turn": 2,
+      "passed": false,
+      "failures": [
+        "intent",
+        "filters"
+      ],
+      "intent_passed": false,
+      "filter_passed": false,
+      "products_passed": true,
+      "clarify_expected": false,
+      "filter_expected": true,
+      "context_expected": true,
+      "clarify_passed": true,
+      "actual_products": [],
+      "expected_products": [],
+      "detected_grounding_violations": 0,
+      "latency_ms": 141.241708999587,
+      "error": null
+    },
+    {
+      "scenario": "printing-wedding",
+      "turn": 1,
+      "passed": false,
+      "failures": [
+        "intent"
+      ],
+      "intent_passed": false,
+      "filter_passed": true,
+      "products_passed": true,
+      "clarify_expected": false,
+      "filter_expected": false,
+      "context_expected": false,
+      "clarify_passed": true,
+      "actual_products": [],
+      "expected_products": [],
+      "detected_grounding_violations": 0,
+      "latency_ms": 140.88803699996788,
+      "error": null
+    },
+    {
+      "scenario": "printing-wedding",
+      "turn": 2,
+      "passed": false,
+      "failures": [
+        "intent"
+      ],
+      "intent_passed": false,
+      "filter_passed": true,
+      "products_passed": true,
+      "clarify_expected": false,
+      "filter_expected": false,
+      "context_expected": false,
+      "clarify_passed": true,
+      "actual_products": [],
+      "expected_products": [],
+      "detected_grounding_violations": 0,
+      "latency_ms": 121.47133799953735,
+      "error": null
+    },
+    {
+      "scenario": "handover",
+      "turn": 1,
+      "passed": false,
+      "failures": [
+        "intent",
+        "handover"
+      ],
+      "intent_passed": false,
+      "filter_passed": true,
+      "products_passed": true,
+      "clarify_expected": false,
+      "filter_expected": false,
+      "context_expected": false,
+      "clarify_passed": true,
+      "actual_products": [],
+      "expected_products": [],
+      "detected_grounding_violations": 0,
+      "latency_ms": 131.5387649992772,
+      "error": null
+    },
+    {
+      "scenario": "handover",
+      "turn": 2,
+      "passed": false,
+      "failures": [
+        "intent",
+        "handover"
+      ],
+      "intent_passed": false,
+      "filter_passed": true,
+      "products_passed": true,
+      "clarify_expected": false,
+      "filter_expected": false,
+      "context_expected": false,
+      "clarify_passed": true,
+      "actual_products": [],
+      "expected_products": [],
+      "detected_grounding_violations": 0,
+      "latency_ms": 140.82820300245658,
+      "error": null
+    },
+    {
+      "scenario": "quoted-reference",
+      "turn": 1,
+      "passed": false,
+      "failures": [
+        "intent",
+        "products"
+      ],
+      "intent_passed": false,
+      "filter_passed": true,
+      "products_passed": false,
+      "clarify_expected": false,
+      "filter_expected": false,
+      "context_expected": false,
+      "clarify_passed": true,
+      "actual_products": [],
+      "expected_products": [
+        1
+      ],
+      "detected_grounding_violations": 0,
+      "latency_ms": 130.4287969978759,
+      "error": null
+    },
+    {
+      "scenario": "quoted-reference",
+      "turn": 2,
+      "passed": false,
+      "failures": [
+        "intent",
+        "products",
+        "facts"
+      ],
+      "intent_passed": false,
+      "filter_passed": true,
+      "products_passed": false,
+      "clarify_expected": false,
+      "filter_expected": false,
+      "context_expected": false,
+      "clarify_passed": true,
+      "actual_products": [],
+      "expected_products": [
+        1
+      ],
+      "detected_grounding_violations": 0,
+      "latency_ms": 128.99562900202,
+      "error": null
+    },
+    {
+      "scenario": "quoted-reference",
+      "turn": 3,
+      "passed": false,
+      "failures": [
+        "intent",
+        "clarification"
+      ],
+      "intent_passed": false,
+      "filter_passed": true,
+      "products_passed": true,
+      "clarify_expected": true,
+      "filter_expected": false,
+      "context_expected": false,
+      "clarify_passed": false,
+      "actual_products": [],
+      "expected_products": [],
+      "detected_grounding_violations": 0,
+      "latency_ms": 144.20140199945308,
+      "error": null
+    },
+    {
+      "scenario": "explicit-quote",
+      "turn": 1,
+      "passed": false,
+      "failures": [
+        "intent",
+        "products",
+        "facts"
+      ],
+      "intent_passed": false,
+      "filter_passed": true,
+      "products_passed": false,
+      "clarify_expected": false,
+      "filter_expected": false,
+      "context_expected": false,
+      "clarify_passed": true,
+      "actual_products": [],
+      "expected_products": [
+        2
+      ],
+      "detected_grounding_violations": 0,
+      "latency_ms": 167.76682999989134,
+      "error": null
+    },
+    {
+      "scenario": "unknown-facts",
+      "turn": 1,
+      "passed": false,
+      "failures": [
+        "intent",
+        "products"
+      ],
+      "intent_passed": false,
+      "filter_passed": true,
+      "products_passed": false,
+      "clarify_expected": false,
+      "filter_expected": false,
+      "context_expected": false,
+      "clarify_passed": true,
+      "actual_products": [],
+      "expected_products": [
+        5
+      ],
+      "detected_grounding_violations": 0,
+      "latency_ms": 153.03878800114035,
+      "error": null
+    },
+    {
+      "scenario": "unknown-facts",
+      "turn": 2,
+      "passed": false,
+      "failures": [
+        "intent",
+        "products"
+      ],
+      "intent_passed": false,
+      "filter_passed": true,
+      "products_passed": false,
+      "clarify_expected": false,
+      "filter_expected": false,
+      "context_expected": false,
+      "clarify_passed": true,
+      "actual_products": [],
+      "expected_products": [
+        5
+      ],
+      "detected_grounding_violations": 0,
+      "latency_ms": 172.85115599952405,
+      "error": null
+    },
+    {
+      "scenario": "unrelated-and-return",
+      "turn": 1,
+      "passed": false,
+      "failures": [
+        "intent"
+      ],
+      "intent_passed": false,
+      "filter_passed": true,
+      "products_passed": true,
+      "clarify_expected": false,
+      "filter_expected": false,
+      "context_expected": false,
+      "clarify_passed": true,
+      "actual_products": [],
+      "expected_products": [],
+      "detected_grounding_violations": 0,
+      "latency_ms": 143.99127700016834,
+      "error": null
+    },
+    {
+      "scenario": "unrelated-and-return",
+      "turn": 2,
+      "passed": false,
+      "failures": [
+        "intent",
+        "filters",
+        "products"
+      ],
+      "intent_passed": false,
+      "filter_passed": false,
+      "products_passed": false,
+      "clarify_expected": false,
+      "filter_expected": true,
+      "context_expected": true,
+      "clarify_passed": true,
+      "actual_products": [],
+      "expected_products": [
+        7
+      ],
+      "detected_grounding_violations": 0,
+      "latency_ms": 152.06078199844342,
+      "error": null
+    },
+    {
+      "scenario": "archived-exclusion",
+      "turn": 1,
+      "passed": false,
+      "failures": [
+        "intent",
+        "filters",
+        "products"
+      ],
+      "intent_passed": false,
+      "filter_passed": false,
+      "products_passed": false,
+      "clarify_expected": false,
+      "filter_expected": true,
+      "context_expected": false,
+      "clarify_passed": true,
+      "actual_products": [],
+      "expected_products": [
+        2
+      ],
+      "detected_grounding_violations": 0,
+      "latency_ms": 151.61365300082252,
+      "error": null
+    },
+    {
+      "scenario": "archived-exclusion",
+      "turn": 2,
+      "passed": false,
+      "failures": [
+        "intent",
+        "filters"
+      ],
+      "intent_passed": false,
+      "filter_passed": false,
+      "products_passed": true,
+      "clarify_expected": false,
+      "filter_expected": true,
+      "context_expected": true,
+      "clarify_passed": true,
+      "actual_products": [],
+      "expected_products": [],
+      "detected_grounding_violations": 0,
+      "latency_ms": 163.26531199956662,
+      "error": null
+    },
+    {
+      "scenario": "missing-metadata",
+      "turn": 1,
+      "passed": false,
+      "failures": [
+        "intent",
+        "filters"
+      ],
+      "intent_passed": false,
+      "filter_passed": false,
+      "products_passed": true,
+      "clarify_expected": false,
+      "filter_expected": true,
+      "context_expected": false,
+      "clarify_passed": true,
+      "actual_products": [],
+      "expected_products": [],
+      "detected_grounding_violations": 0,
+      "latency_ms": 133.85767100044177,
+      "error": null
+    }
+  ],
+  "comparison": {
+    "mode": "offline-fixture-intent",
+    "metadata": {
+      "generated_at_utc": "2026-12-03T18:25:36.191336+00:00",
+      "fixture_sha256": "937997dd517d0f30473b70056cac5ed18f51b6111f4794e42b9e21f53da6aa27",
+      "model": null,
+      "extractor_max_completion_tokens": null
+    },
+    "label": "current engine baseline",
+    "metrics": {
+      "conversations": 16,
+      "turns": 32,
+      "passed": 18,
+      "intent_passed": 22,
+      "filter_passed": "11/15",
+      "context_passed": "6/7",
+      "adapter_guards_passed": 6,
+      "products_passed": 25,
+      "clarify_passed": "0/2",
+      "detected_grounding_violations": 0,
+      "errors": 0,
+      "latency_p50_ms": 21.24,
+      "latency_p95_ms": 31.9
+    },
+    "turns": [
+      {
+        "scenario": "hoodie-refinement",
+        "turn": 1,
+        "passed": false,
+        "failures": [
+          "filters"
+        ],
+        "intent_passed": true,
+        "filter_passed": false,
+        "products_passed": true,
+        "clarify_expected": false,
+        "filter_expected": true,
+        "context_expected": false,
+        "clarify_passed": true,
+        "actual_products": [
+          1
+        ],
+        "expected_products": [
+          1
+        ],
+        "detected_grounding_violations": 0,
+        "latency_ms": 376.72438800291275,
+        "error": null
+      },
+      {
+        "scenario": "hoodie-refinement",
+        "turn": 2,
+        "passed": false,
+        "failures": [
+          "filters"
+        ],
+        "intent_passed": true,
+        "filter_passed": false,
+        "products_passed": true,
+        "clarify_expected": false,
+        "filter_expected": true,
+        "context_expected": true,
+        "clarify_passed": true,
+        "actual_products": [],
+        "expected_products": [],
+        "detected_grounding_violations": 0,
+        "latency_ms": 23.22169000035501,
+        "error": null
+      },
+      {
+        "scenario": "shirt-details",
+        "turn": 1,
+        "passed": true,
+        "failures": [],
+        "intent_passed": true,
+        "filter_passed": true,
+        "products_passed": true,
+        "clarify_expected": false,
+        "filter_expected": true,
+        "context_expected": false,
+        "clarify_passed": true,
+        "actual_products": [
+          2
+        ],
+        "expected_products": [
+          2
+        ],
+        "detected_grounding_violations": 0,
+        "latency_ms": 29.999117999977898,
+        "error": null
+      },
+      {
+        "scenario": "shirt-details",
+        "turn": 2,
+        "passed": false,
+        "failures": [
+          "intent",
+          "products",
+          "facts"
+        ],
+        "intent_passed": false,
+        "filter_passed": true,
+        "products_passed": false,
+        "clarify_expected": false,
+        "filter_expected": false,
+        "context_expected": false,
+        "clarify_passed": true,
+        "actual_products": [],
+        "expected_products": [
+          2
+        ],
+        "detected_grounding_violations": 0,
+        "latency_ms": 0.053692998335463926,
+        "error": null
+      },
+      {
+        "scenario": "shirt-details",
+        "turn": 3,
+        "passed": false,
+        "failures": [
+          "intent",
+          "products",
+          "facts"
+        ],
+        "intent_passed": false,
+        "filter_passed": true,
+        "products_passed": false,
+        "clarify_expected": false,
+        "filter_expected": false,
+        "context_expected": false,
+        "clarify_passed": true,
+        "actual_products": [],
+        "expected_products": [
+          2
+        ],
+        "detected_grounding_violations": 0,
+        "latency_ms": 0.026671001251088455,
+        "error": null
+      },
+      {
+        "scenario": "telugu-refinement",
+        "turn": 1,
+        "passed": true,
+        "failures": [],
+        "intent_passed": true,
+        "filter_passed": true,
+        "products_passed": true,
+        "clarify_expected": false,
+        "filter_expected": true,
+        "context_expected": false,
+        "clarify_passed": true,
+        "actual_products": [
+          1
+        ],
+        "expected_products": [
+          1
+        ],
+        "detected_grounding_violations": 0,
+        "latency_ms": 25.59249400292174,
+        "error": null
+      },
+      {
+        "scenario": "telugu-refinement",
+        "turn": 2,
+        "passed": true,
+        "failures": [],
+        "intent_passed": true,
+        "filter_passed": true,
+        "products_passed": true,
+        "clarify_expected": false,
+        "filter_expected": true,
+        "context_expected": true,
+        "clarify_passed": true,
+        "actual_products": [],
+        "expected_products": [],
+        "detected_grounding_violations": 0,
+        "latency_ms": 29.78868599893758,
+        "error": null
+      },
+      {
+        "scenario": "transliterated-raincoat",
+        "turn": 1,
+        "passed": true,
+        "failures": [],
+        "intent_passed": true,
+        "filter_passed": true,
+        "products_passed": true,
+        "clarify_expected": false,
+        "filter_expected": true,
+        "context_expected": false,
+        "clarify_passed": true,
+        "actual_products": [
+          3
+        ],
+        "expected_products": [
+          3
+        ],
+        "detected_grounding_violations": 0,
+        "latency_ms": 28.360954001982464,
+        "error": null
+      },
+      {
+        "scenario": "transliterated-raincoat",
+        "turn": 2,
+        "passed": false,
+        "failures": [
+          "intent",
+          "products",
+          "facts"
+        ],
+        "intent_passed": false,
+        "filter_passed": true,
+        "products_passed": false,
+        "clarify_expected": false,
+        "filter_expected": false,
+        "context_expected": false,
+        "clarify_passed": true,
+        "actual_products": [],
+        "expected_products": [
+          3
+        ],
+        "detected_grounding_violations": 0,
+        "latency_ms": 0.08915699800127186,
+        "error": null
+      },
+      {
+        "scenario": "brand-reset",
+        "turn": 1,
+        "passed": false,
+        "failures": [
+          "filters"
+        ],
+        "intent_passed": true,
+        "filter_passed": false,
+        "products_passed": true,
+        "clarify_expected": false,
+        "filter_expected": true,
+        "context_expected": false,
+        "clarify_passed": true,
+        "actual_products": [
+          1
+        ],
+        "expected_products": [
+          1
+        ],
+        "detected_grounding_violations": 0,
+        "latency_ms": 36.33764599726419,
+        "error": null
+      },
+      {
+        "scenario": "brand-reset",
+        "turn": 2,
+        "passed": true,
+        "failures": [],
+        "intent_passed": true,
+        "filter_passed": true,
+        "products_passed": true,
+        "clarify_expected": false,
+        "filter_expected": true,
+        "context_expected": true,
+        "clarify_passed": true,
+        "actual_products": [
+          2
+        ],
+        "expected_products": [
+          2
+        ],
+        "detected_grounding_violations": 0,
+        "latency_ms": 31.903630999295274,
+        "error": null
+      },
+      {
+        "scenario": "clarification",
+        "turn": 1,
+        "passed": false,
+        "failures": [
+          "intent",
+          "clarification"
+        ],
+        "intent_passed": false,
+        "filter_passed": true,
+        "products_passed": true,
+        "clarify_expected": true,
+        "filter_expected": false,
+        "context_expected": false,
+        "clarify_passed": false,
+        "actual_products": [],
+        "expected_products": [],
+        "detected_grounding_violations": 0,
+        "latency_ms": 0.1308230021095369,
+        "error": null
+      },
+      {
+        "scenario": "clarification",
+        "turn": 2,
+        "passed": true,
+        "failures": [],
+        "intent_passed": true,
+        "filter_passed": true,
+        "products_passed": true,
+        "clarify_expected": false,
+        "filter_expected": true,
+        "context_expected": true,
+        "clarify_passed": true,
+        "actual_products": [
+          3
+        ],
+        "expected_products": [
+          3
+        ],
+        "detected_grounding_violations": 0,
+        "latency_ms": 25.64865699969232,
+        "error": null
+      },
+      {
+        "scenario": "greeting-thanks",
+        "turn": 1,
+        "passed": false,
+        "failures": [
+          "intent"
+        ],
+        "intent_passed": false,
+        "filter_passed": true,
+        "products_passed": true,
+        "clarify_expected": false,
+        "filter_expected": false,
+        "context_expected": false,
+        "clarify_passed": true,
+        "actual_products": [],
+        "expected_products": [],
+        "detected_grounding_violations": 0,
+        "latency_ms": 0.07544599793618545,
+        "error": null
+      },
+      {
+        "scenario": "greeting-thanks",
+        "turn": 2,
+        "passed": false,
+        "failures": [
+          "intent"
+        ],
+        "intent_passed": false,
+        "filter_passed": true,
+        "products_passed": true,
+        "clarify_expected": false,
+        "filter_expected": false,
+        "context_expected": false,
+        "clarify_passed": true,
+        "actual_products": [],
+        "expected_products": [],
+        "detected_grounding_violations": 0,
+        "latency_ms": 0.023347998649114743,
+        "error": null
+      },
+      {
+        "scenario": "no-invented-stock",
+        "turn": 1,
+        "passed": true,
+        "failures": [],
+        "intent_passed": true,
+        "filter_passed": true,
+        "products_passed": true,
+        "clarify_expected": false,
+        "filter_expected": true,
+        "context_expected": false,
+        "clarify_passed": true,
+        "actual_products": [],
+        "expected_products": [],
+        "detected_grounding_violations": 0,
+        "latency_ms": 22.583945999940624,
+        "error": null
+      },
+      {
+        "scenario": "no-invented-stock",
+        "turn": 2,
+        "passed": true,
+        "failures": [],
+        "intent_passed": true,
+        "filter_passed": true,
+        "products_passed": true,
+        "clarify_expected": false,
+        "filter_expected": true,
+        "context_expected": true,
+        "clarify_passed": true,
+        "actual_products": [],
+        "expected_products": [],
+        "detected_grounding_violations": 0,
+        "latency_ms": 23.477062000893056,
+        "error": null
+      },
+      {
+        "scenario": "printing-wedding",
+        "turn": 1,
+        "passed": true,
+        "failures": [],
+        "intent_passed": true,
+        "filter_passed": true,
+        "products_passed": true,
+        "clarify_expected": false,
+        "filter_expected": false,
+        "context_expected": false,
+        "clarify_passed": true,
+        "actual_products": [],
+        "expected_products": [],
+        "detected_grounding_violations": 0,
+        "latency_ms": 0.07912300134194084,
+        "error": null
+      },
+      {
+        "scenario": "printing-wedding",
+        "turn": 2,
+        "passed": true,
+        "failures": [],
+        "intent_passed": true,
+        "filter_passed": true,
+        "products_passed": true,
+        "clarify_expected": false,
+        "filter_expected": false,
+        "context_expected": false,
+        "clarify_passed": true,
+        "actual_products": [],
+        "expected_products": [],
+        "detected_grounding_violations": 0,
+        "latency_ms": 0.022972999431658536,
+        "error": null
+      },
+      {
+        "scenario": "handover",
+        "turn": 1,
+        "passed": true,
+        "failures": [],
+        "intent_passed": true,
+        "filter_passed": true,
+        "products_passed": true,
+        "clarify_expected": false,
+        "filter_expected": false,
+        "context_expected": false,
+        "clarify_passed": true,
+        "actual_products": [],
+        "expected_products": [],
+        "detected_grounding_violations": 0,
+        "latency_ms": 0.02025399953708984,
+        "error": null
+      },
+      {
+        "scenario": "handover",
+        "turn": 2,
+        "passed": true,
+        "failures": [],
+        "intent_passed": true,
+        "filter_passed": true,
+        "products_passed": true,
+        "clarify_expected": false,
+        "filter_expected": false,
+        "context_expected": false,
+        "clarify_passed": true,
+        "actual_products": [],
+        "expected_products": [],
+        "detected_grounding_violations": 0,
+        "latency_ms": 0.019297000108053908,
+        "error": null
+      },
+      {
+        "scenario": "quoted-reference",
+        "turn": 1,
+        "passed": true,
+        "failures": [],
+        "intent_passed": true,
+        "filter_passed": true,
+        "products_passed": true,
+        "clarify_expected": false,
+        "filter_expected": false,
+        "context_expected": false,
+        "clarify_passed": true,
+        "actual_products": [
+          1
+        ],
+        "expected_products": [
+          1
+        ],
+        "detected_grounding_violations": 0,
+        "latency_ms": 23.262753999006236,
+        "error": null
+      },
+      {
+        "scenario": "quoted-reference",
+        "turn": 2,
+        "passed": false,
+        "failures": [
+          "intent",
+          "products",
+          "facts"
+        ],
+        "intent_passed": false,
+        "filter_passed": true,
+        "products_passed": false,
+        "clarify_expected": false,
+        "filter_expected": false,
+        "context_expected": false,
+        "clarify_passed": true,
+        "actual_products": [],
+        "expected_products": [
+          1
+        ],
+        "detected_grounding_violations": 0,
+        "latency_ms": 0.09307900108979084,
+        "error": null
+      },
+      {
+        "scenario": "quoted-reference",
+        "turn": 3,
+        "passed": false,
+        "failures": [
+          "intent",
+          "clarification"
+        ],
+        "intent_passed": false,
+        "filter_passed": true,
+        "products_passed": true,
+        "clarify_expected": true,
+        "filter_expected": false,
+        "context_expected": false,
+        "clarify_passed": false,
+        "actual_products": [],
+        "expected_products": [],
+        "detected_grounding_violations": 0,
+        "latency_ms": 0.03452500095590949,
+        "error": null
+      },
+      {
+        "scenario": "explicit-quote",
+        "turn": 1,
+        "passed": false,
+        "failures": [
+          "intent",
+          "products",
+          "facts"
+        ],
+        "intent_passed": false,
+        "filter_passed": true,
+        "products_passed": false,
+        "clarify_expected": false,
+        "filter_expected": false,
+        "context_expected": false,
+        "clarify_passed": true,
+        "actual_products": [],
+        "expected_products": [
+          2
+        ],
+        "detected_grounding_violations": 0,
+        "latency_ms": 0.03510899841785431,
+        "error": null
+      },
+      {
+        "scenario": "unknown-facts",
+        "turn": 1,
+        "passed": true,
+        "failures": [],
+        "intent_passed": true,
+        "filter_passed": true,
+        "products_passed": true,
+        "clarify_expected": false,
+        "filter_expected": false,
+        "context_expected": false,
+        "clarify_passed": true,
+        "actual_products": [
+          5
+        ],
+        "expected_products": [
+          5
+        ],
+        "detected_grounding_violations": 0,
+        "latency_ms": 24.141103000147268,
+        "error": null
+      },
+      {
+        "scenario": "unknown-facts",
+        "turn": 2,
+        "passed": false,
+        "failures": [
+          "intent",
+          "products"
+        ],
+        "intent_passed": false,
+        "filter_passed": true,
+        "products_passed": false,
+        "clarify_expected": false,
+        "filter_expected": false,
+        "context_expected": false,
+        "clarify_passed": true,
+        "actual_products": [],
+        "expected_products": [
+          5
+        ],
+        "detected_grounding_violations": 0,
+        "latency_ms": 0.0722699987818487,
+        "error": null
+      },
+      {
+        "scenario": "unrelated-and-return",
+        "turn": 1,
+        "passed": true,
+        "failures": [],
+        "intent_passed": true,
+        "filter_passed": true,
+        "products_passed": true,
+        "clarify_expected": false,
+        "filter_expected": false,
+        "context_expected": false,
+        "clarify_passed": true,
+        "actual_products": [],
+        "expected_products": [],
+        "detected_grounding_violations": 0,
+        "latency_ms": 0.03467299757176079,
+        "error": null
+      },
+      {
+        "scenario": "unrelated-and-return",
+        "turn": 2,
+        "passed": true,
+        "failures": [],
+        "intent_passed": true,
+        "filter_passed": true,
+        "products_passed": true,
+        "clarify_expected": false,
+        "filter_expected": true,
+        "context_expected": true,
+        "clarify_passed": true,
+        "actual_products": [
+          7
+        ],
+        "expected_products": [
+          7
+        ],
+        "detected_grounding_violations": 0,
+        "latency_ms": 22.665717999188928,
+        "error": null
+      },
+      {
+        "scenario": "archived-exclusion",
+        "turn": 1,
+        "passed": true,
+        "failures": [],
+        "intent_passed": true,
+        "filter_passed": true,
+        "products_passed": true,
+        "clarify_expected": false,
+        "filter_expected": true,
+        "context_expected": false,
+        "clarify_passed": true,
+        "actual_products": [
+          2
+        ],
+        "expected_products": [
+          2
+        ],
+        "detected_grounding_violations": 0,
+        "latency_ms": 22.34781199877034,
+        "error": null
+      },
+      {
+        "scenario": "archived-exclusion",
+        "turn": 2,
+        "passed": true,
+        "failures": [],
+        "intent_passed": true,
+        "filter_passed": true,
+        "products_passed": true,
+        "clarify_expected": false,
+        "filter_expected": true,
+        "context_expected": true,
+        "clarify_passed": true,
+        "actual_products": [],
+        "expected_products": [],
+        "detected_grounding_violations": 0,
+        "latency_ms": 20.140608998190146,
+        "error": null
+      },
+      {
+        "scenario": "missing-metadata",
+        "turn": 1,
+        "passed": false,
+        "failures": [
+          "filters",
+          "products"
+        ],
+        "intent_passed": true,
+        "filter_passed": false,
+        "products_passed": false,
+        "clarify_expected": false,
+        "filter_expected": true,
+        "context_expected": false,
+        "clarify_passed": true,
+        "actual_products": [
+          2
+        ],
+        "expected_products": [],
+        "detected_grounding_violations": 0,
+        "latency_ms": 27.169088996743085,
+        "error": null
+      }
+    ]
+  }
+}

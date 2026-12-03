@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 from openpyxl import load_workbook
 from sqlalchemy import text
 
+from tests.conftest import track_owned
 from app.config import get_settings
 from app.export_data import safe_part, slug
 from app.export_files import build_orders_xlsx, build_stock_xlsx, build_zip
@@ -101,9 +102,9 @@ def client():
     from app.main import app
 
     tag = f"ExpTest{secrets.token_hex(3)}"
-    started = datetime.now(UTC)
     with TestClient(app) as c:
         c.tag = tag
+        owned = track_owned(c)
         yield c
 
         async def cleanup():
@@ -112,10 +113,10 @@ def client():
             async with get_engine().begin() as conn:
                 keys = (
                     await conn.execute(
-                        text("SELECT object_key FROM exports WHERE created_at >= :t AND object_key IS NOT NULL"), {"t": started}
+                        text("SELECT object_key FROM exports WHERE id = ANY(:ids) AND object_key IS NOT NULL"), {"ids": list(owned["exports"])}
                     )
                 ).scalars().all()
-                await conn.execute(text("DELETE FROM exports WHERE created_at >= :t"), {"t": started})
+                await conn.execute(text("DELETE FROM exports WHERE id = ANY(:ids)"), {"ids": list(owned["exports"])})
                 await conn.execute(
                     text("DELETE FROM orders WHERE customer_id IN (SELECT id FROM customers WHERE name LIKE :t)"), {"t": f"{tag}%"}
                 )
@@ -126,7 +127,7 @@ def client():
                 await conn.execute(text("DELETE FROM brands WHERE name_en = :b"), {"b": tag})
                 keys += (
                     await conn.execute(
-                        text("DELETE FROM uploads WHERE created_at >= :t RETURNING object_key"), {"t": started}
+                        text("DELETE FROM uploads WHERE id = ANY(:ids) RETURNING object_key"), {"ids": list(owned["uploads"])}
                     )
                 ).scalars().all()
             if keys:

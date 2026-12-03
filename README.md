@@ -4,6 +4,8 @@ A phone app for two brothers who run a clothing and tailoring shop. It replaces 
 
 - **Plan:** [Shop Admin App: Understanding and Build Plan](https://claude.ai/artifact/DHvwvztMk7veXEYx1tTreg)
 - **Screens:** [Tailor Shop Admin design canvas](https://claude.ai/artifact/Wi5JfkAoQgrDdxdFnQWeSj)
+- **WhatsApp assistant plan:** [Approved behaviour and implementation phases](docs/whatsapp-agent/README.md) — test-contact restrictions, bot/owner handover, product recommendations, photos and the existing Baileys bridge.
+- **WhatsApp QR connection:** [Pairing setup and controls](whatsapp-bridge/README.md) — Home → WhatsApp; run `npm run dev:whatsapp` alongside the API and app. Automatic replies are disabled.
 
 **Status (3 Dec 2026):** phases 0–5 are implemented, including collage splitting. Orders, statistics, downloads and the APK are still to build. Nothing is deployed yet; it all runs on the laptop against the Neon project `purple-pine-23595123`.
 
@@ -173,3 +175,5 @@ Already decided while building:
 - Models are archived, not deleted.
 - AI runs on Groq directly.
 - Photos go in the Neon bucket, not R2 or S3.
+
+Conversation quality and offline testing: [WhatsApp review and proposed solution](docs/whatsapp-agent/conversation-quality/README.md).

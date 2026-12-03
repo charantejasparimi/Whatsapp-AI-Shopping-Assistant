@@ -11,6 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
+from tests.conftest import track_owned
 from app.config import get_settings
 
 pytestmark = pytest.mark.skipif(
@@ -23,10 +24,10 @@ def client():
     from app.main import app
 
     tag = f"OrdTest{secrets.token_hex(3)}"
-    started = datetime.now(UTC)
     with TestClient(app) as c:
         c.tag = tag
         c.phone_base = 6000000000 + secrets.randbelow(900_000) * 100
+        owned = track_owned(c)
         yield c
 
         async def cleanup():
@@ -38,7 +39,7 @@ def client():
                 )
                 await conn.execute(text("DELETE FROM customers WHERE name LIKE :t"), {"t": f"{tag}%"})
                 keys = (
-                    await conn.execute(text("DELETE FROM uploads WHERE created_at > :t RETURNING object_key"), {"t": started})
+                    await conn.execute(text("DELETE FROM uploads WHERE id = ANY(:ids) RETURNING object_key"), {"ids": list(owned["uploads"])})
                 ).scalars().all()
             if keys:
                 from app.storage import get_s3

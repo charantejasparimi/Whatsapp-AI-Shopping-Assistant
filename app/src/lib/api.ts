@@ -40,5 +40,6 @@ export async function request<T>(path: string, init: RequestInit & { json?: unkn
       .catch(() => res.statusText);
     throw new ApiError(res.status, detail);
   }
+  if (res.status === 204) return undefined as T;
   return (await res.json()) as T;
 }

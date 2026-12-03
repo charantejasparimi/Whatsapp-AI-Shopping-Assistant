@@ -327,3 +327,40 @@ class Export(Base):
     error: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class WhatsAppTestContact(Base):
+    """Owner-approved test numbers. Configuring a contact does not activate replies."""
+
+    __tablename__ = "whatsapp_test_contacts"
+    __table_args__ = (
+        CheckConstraint("phone ~ '^\\+[1-9][0-9]{7,14}$'", name="whatsapp_test_contacts_phone_check"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    phone: Mapped[str] = mapped_column(String(16), unique=True)
+    name: Mapped[str | None] = mapped_column(String(80))
+    enabled: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+class WhatsAppAgentSettings(Base):
+    __tablename__ = "whatsapp_agent_settings"
+    __table_args__ = (CheckConstraint("id = 1", name="whatsapp_agent_settings_singleton"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    self_chat: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+class WhatsAppConversation(Base):
+    __tablename__ = "whatsapp_conversations"
+    contact_id: Mapped[int] = mapped_column(ForeignKey("whatsapp_test_contacts.id", ondelete="CASCADE"), primary_key=True)
+    chat_jid: Mapped[str] = mapped_column(String(100))
+    state: Mapped[str] = mapped_column(String(20), server_default="idle")
+    revision: Mapped[int] = mapped_column(Integer, server_default="0")
+    last_customer_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    messages: Mapped[list] = mapped_column(JSONB, server_default=text("'[]'::jsonb"))
+    seen_ids: Mapped[list] = mapped_column(JSONB, server_default=text("'[]'::jsonb"))
+    context: Mapped[dict] = mapped_column(JSONB, server_default=text("'{}'::jsonb"))

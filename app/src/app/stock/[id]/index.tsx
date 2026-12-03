@@ -6,7 +6,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 
 import { ColourPhotos } from '@/components/colour-photos';
-import { CheckIcon, PlusIcon } from '@/components/icons-extra';
+import { CheckIcon, CloseIcon, PlusIcon } from '@/components/icons-extra';
 import { PalettePicker } from '@/components/palette-picker';
 import { TopBar } from '@/components/top-bar';
 import { Txt } from '@/components/txt';
@@ -191,6 +191,8 @@ function SizeGrid({ modelId, colour, onError }: { modelId: number; colour: Colou
   const adjust = useAdjust(modelId);
   const addSize = useAddSize(modelId);
   const [newSize, setNewSize] = useState('');
+  // The size box stays hidden until asked for, so the page shows only the sizes already there.
+  const [adding, setAdding] = useState(false);
 
   const tap = (s: Size, delta: number) => {
     if (s.qty + delta < 0) return onError(t('stock.belowZero'));
@@ -209,7 +211,7 @@ function SizeGrid({ modelId, colour, onError }: { modelId: number; colour: Colou
     addSize.mutate(
       { colourId: colour.id, label },
       {
-        onSuccess: () => setNewSize(''),
+        onSuccess: () => { setNewSize(''); setAdding(false); },
         onError: (e) => onError(e instanceof ApiError && e.status === 409 ? e.message : t('common.networkError')),
       },
     );
@@ -261,8 +263,17 @@ function SizeGrid({ modelId, colour, onError }: { modelId: number; colour: Colou
         ))}
       </View>
 
+      {!adding ? (
+        <Pressable accessibilityRole="button" onPress={() => setAdding(true)} style={[styles.addSizeBtn, { alignSelf: 'flex-start' }]}>
+          <PlusIcon size={18} color={colors.stock} />
+          <Txt weight={700} style={{ color: colors.stock, fontSize: 14 }}>
+            {t('stock.addSize')}
+          </Txt>
+        </Pressable>
+      ) : (
       <View style={styles.addSize}>
         <TextInput
+          autoFocus
           value={newSize}
           onChangeText={setNewSize}
           placeholder={t('stock.sizeLabel')}
@@ -283,7 +294,12 @@ function SizeGrid({ modelId, colour, onError }: { modelId: number; colour: Colou
             {t('stock.addSize')}
           </Txt>
         </Pressable>
+        <Pressable accessibilityRole="button" accessibilityLabel={t('common.close')} hitSlop={8}
+          onPress={() => { setAdding(false); setNewSize(''); }} style={styles.closeSize}>
+          <CloseIcon />
+        </Pressable>
       </View>
+      )}
     </View>
   );
 }
@@ -350,7 +366,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   plus: { width: 44, height: 44, borderRadius: 999, backgroundColor: colors.stock, alignItems: 'center', justifyContent: 'center' },
-  addSize: { flexDirection: 'row', gap: 8 },
+  addSize: { flexDirection: 'row', gap: 8, alignItems: 'center' },
+  closeSize: { width: 40, height: 48, alignItems: 'center', justifyContent: 'center' },
   sizeInput: {
     flex: 1,
     minWidth: 0,

@@ -291,7 +291,8 @@ function ExportButton({
       </Pressable>
       {failed ? (
         <Txt weight={600} style={styles.err} accessibilityRole="alert">
-          {job.timedOut ? t('download.timeout') : (job.data?.error ?? t('download.failed'))}
+          {/* The server's error text is technical English; the owner gets a plain message in their language. */}
+          {job.timedOut ? t('download.timeout') : t('download.failed')}
         </Txt>
       ) : null}
     </View>
