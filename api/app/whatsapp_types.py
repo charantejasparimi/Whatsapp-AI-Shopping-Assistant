@@ -1,0 +1,279 @@
+"""Shared contract for the WhatsApp dialogue (version 2).
+
+Pure types only: no database, Groq or FastAPI imports, so the dialogue can run offline
+(tests, benchmark, simulator) with fake catalogues and fake interpreters.
+See docs/whatsapp-agent/v2-implementation-plan.md section 2.
+"""
+
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass, field
+from decimal import Decimal
+from typing import Any, Literal, Protocol
+from uuid import uuid4
+
+from pydantic import BaseModel, Field, ValidationError
+
+Language = Literal["en", "te", "tenglish"]
+Stage = Literal["idle", "language", "choice", "assistant", "human"]
+ActionName = Literal[
+    "greeting",
+    "thanks",
+    "language_choice",
+    "assistant_choice",
+    "owner_choice",
+    "search",
+    "refine",
+    "details",
+    "select",
+    "clarify",
+    "service_enquiry",
+    "policy",
+    "unrelated",
+    "unsupported_media",
+]
+FilterField = Literal["category", "brand", "audience", "size", "colour", "fabric", "budget"]
+DetailTopic = Literal["general", "price", "fabric", "sizes", "colours", "availability", "photo", "measurements"]
+PolicyTopic = Literal["discount", "delivery", "returns", "payment", "location", "hours", "other"]
+ClarifyReason = Literal["unclear", "ambiguous_reference", "missing_item", "other"]
+FILTER_FIELDS: tuple[str, ...] = ("category", "brand", "audience", "size", "colour", "fabric", "budget")
+
+
+class Filters(BaseModel):
+    """Only validated, normalised values. Missing means "no constraint"."""
+
+    category: str | None = Field(None, max_length=40)  # canonical singular, e.g. "shirt"
+    brand: str | None = Field(None, max_length=40)
+    audience: str | None = Field(None, max_length=40)
+    size: str | None = Field(None, max_length=12)  # normalize_size() output
+    colour: str | None = Field(None, max_length=30)  # palette key (COLOUR_INFO)
+    fabric: str | None = Field(None, max_length=40)
+    budget: float | None = Field(None, gt=0, le=10_000_000)  # maximum price in rupees
+
+    def is_empty(self) -> bool:
+        return all(getattr(self, f) is None for f in FILTER_FIELDS)
+
+
+class TextPatch(BaseModel):
+    op: Literal["keep", "set", "clear"] = "keep"
+    value: str | None = Field(None, max_length=40)
+
+
+class NumberPatch(BaseModel):
+    op: Literal["keep", "set", "clear"] = "keep"
+    value: float | None = None
+
+
+class FilterPatch(BaseModel):
+    category: TextPatch = Field(default_factory=TextPatch)
+    brand: TextPatch = Field(default_factory=TextPatch)
+    audience: TextPatch = Field(default_factory=TextPatch)
+    size: TextPatch = Field(default_factory=TextPatch)
+    colour: TextPatch = Field(default_factory=TextPatch)
+    fabric: TextPatch = Field(default_factory=TextPatch)
+    budget: NumberPatch = Field(default_factory=NumberPatch)
+
+    def all_keep(self) -> bool:
+        return all(getattr(self, f).op == "keep" for f in FILTER_FIELDS)
+
+
+class Reference(BaseModel):
+    kind: Literal["none", "this", "position", "name", "product_id"] = "none"
+    position: int | None = Field(None, ge=1, le=3)
+    product_id: int | None = None
+    name: str | None = Field(None, max_length=60)
+
+
+class ServiceFields(BaseModel):
+    kind: Literal["printing", "tailoring", "custom"] | None = None
+    design: str | None = Field(None, max_length=80)
+    sizes: str | None = Field(None, max_length=80)
+    date: str | None = Field(None, max_length=80)
+    quantity: int | None = Field(None, ge=1, le=10_000)
+
+
+class TurnAction(BaseModel):
+    """What the model (or the rules) decided. Never reply text."""
+
+    action: ActionName
+    language: Language | None = None
+    new_request: bool = False
+    filters: FilterPatch = Field(default_factory=FilterPatch)
+    reference: Reference = Field(default_factory=Reference)
+    detail_topic: DetailTopic | None = None
+    service: ServiceFields = Field(default_factory=ServiceFields)
+    policy_topic: PolicyTopic | None = None
+    clarify_reason: ClarifyReason | None = None
+
+
+class DeliveryRef(BaseModel):
+    """A WhatsApp message this chat actually received, and the products it showed."""
+
+    m: str = Field(max_length=150)  # WhatsApp message id
+    p: list[int] = Field(max_length=3)  # product ids shown in that message
+    c: str | None = Field(None, max_length=30)  # colour key, when one colour was shown
+
+
+class Pending(BaseModel):
+    kind: Literal["language", "choice", "reference", "relax", "owner_offer", "service"]
+    options: list[int] = Field(default_factory=list, max_length=3)  # product ids, kind=reference
+    field: FilterField | None = None  # kind=relax: the constraint we asked to relax
+    asks: int = Field(0, ge=0, le=5)
+
+
+def _epoch() -> str:
+    return uuid4().hex[:12]
+
+
+class DialogueState(BaseModel):
+    """Stored in WhatsAppConversation.context (JSON). Version 2."""
+
+    v: Literal[2] = 2
+    epoch: str = Field(default_factory=_epoch)  # renewed on idle/reset/expiry/resume
+    language: Language | None = None
+    pending_enquiry: str | None = Field(None, max_length=500)  # shopping text sent during onboarding
+    filters: Filters = Field(default_factory=Filters)
+    last_results: list[int] = Field(default_factory=list, max_length=3)  # ordered as displayed
+    last_no_match: bool = False
+    selected: int | None = None
+    selected_colour: str | None = Field(None, max_length=30)
+    refs: list[DeliveryRef] = Field(default_factory=list, max_length=10)  # this chat only, newest last
+    pending: Pending | None = None
+    service: ServiceFields | None = None
+
+
+def load_state(raw: dict[str, Any] | None) -> DialogueState:
+    """Tolerant loader. Version-1 context ({"language": "te"|"en", "initial": ..., "menu": ...})
+    keeps its language and initial enquiry; everything else is dropped. Bad data -> fresh state."""
+    if not raw:
+        return DialogueState()
+    if raw.get("v") == 2:
+        try:
+            return DialogueState.model_validate(raw)
+        except ValidationError:
+            return DialogueState()
+    state = DialogueState()
+    if raw.get("language") in ("en", "te", "tenglish"):
+        state.language = raw["language"]
+    initial = raw.get("initial")
+    if isinstance(initial, str) and initial.strip():
+        state.pending_enquiry = initial.strip()[:500]
+    return state
+
+
+@dataclass(frozen=True)
+class Variant:
+    colour_key: str
+    sizes: tuple[tuple[str, int], ...]  # (normalised size label, quantity); empty = uncounted
+    photo_key: str | None = None  # object key of the first photo of this colour
+
+
+@dataclass(frozen=True)
+class ProductFacts:
+    """Fresh catalogue facts. Missing values stay None: never guess them."""
+
+    id: int
+    title_en: str
+    title_te: str | None
+    brand: str | None
+    category: str | None
+    audience: str | None
+    fabric: str | None
+    price: Decimal | None
+    archived: bool
+    variants: tuple[Variant, ...]
+
+    def available(self, size: str | None = None, colour: str | None = None) -> list[Variant]:
+        """Variants with at least one counted piece (qty > 0), narrowed to the size/colour.
+        Each returned Variant keeps only the sizes with stock (and only `size` if given)."""
+        from app.palette import normalize_size  # local import keeps this module import-light
+
+        want = normalize_size(size) if size else None
+        out: list[Variant] = []
+        if self.archived:
+            return out
+        for v in self.variants:
+            if colour and v.colour_key != colour:
+                continue
+            sizes = tuple((label, qty) for label, qty in v.sizes if qty > 0 and (want is None or label == want))
+            if sizes:
+                out.append(Variant(v.colour_key, sizes, v.photo_key))
+        return out
+
+
+class Catalogue(Protocol):
+    async def search(self, f: Filters, limit: int = 3) -> list[ProductFacts]: ...
+
+    async def get(self, ids: Sequence[int]) -> list[ProductFacts]:
+        """Same order as ids; includes archived and zero-stock products (flagged by their facts)."""
+        ...
+
+    async def incomplete_matches(self, f: Filters) -> int:
+        """Stocked, non-archived items matching brand/size/colour whose category (or requested
+        audience) is not recorded, so they cannot be confirmed as a match."""
+        ...
+
+
+@dataclass(frozen=True)
+class HistoryLine:
+    role: Literal["customer", "assistant", "owner"]
+    text: str  # at most 300 characters; at most 10 lines are passed
+
+
+@dataclass(frozen=True)
+class DialogueInput:
+    text: str
+    stage: Stage
+    state: DialogueState
+    history: tuple[HistoryLine, ...] = ()
+    reply_to_id: str | None = None
+    quoted_text: str | None = None
+    is_forwarded: bool = False
+
+
+@dataclass(frozen=True)
+class OutgoingImage:
+    product_id: int
+    colour_key: str | None
+    object_key: str
+    caption: str
+
+
+@dataclass
+class DialogueOutput:
+    reply: str | None
+    stage: Stage
+    state: DialogueState
+    action: ActionName
+    resolved_by: Literal["rule", "model", "fallback"]
+    shown_product_ids: list[int] = field(default_factory=list)  # products whose facts the reply states
+    option_product_ids: list[int] = field(default_factory=list)  # products offered in a clarification
+    images: list[OutgoingImage] = field(default_factory=list)
+    handover: bool = False
+    provider_error: str | None = None
+
+
+@dataclass
+class InterpretRequest:
+    stage: Stage
+    language: Language | None
+    filters: dict[str, Any]
+    last_results: list[dict[str, Any]]  # [{"position": 1, "id": 7, "label": "..."}]
+    selected: dict[str, Any] | None  # {"id": 7, "label": "..."}
+    pending: dict[str, Any] | None
+    quoted: dict[str, Any] | None  # {"text": "...", "resolved_ids": [7]}
+    forwarded: bool
+    recent: list[HistoryLine]
+    message: str
+
+
+InterpretError = Literal["timeout", "provider", "invalid_json", "schema", "no_key"]
+
+
+@dataclass
+class InterpretResult:
+    action: TurnAction | None
+    error: InterpretError | None = None
+    latency_ms: float = 0.0
+
+
+Interpreter = Callable[[InterpretRequest], Awaitable[InterpretResult]]
