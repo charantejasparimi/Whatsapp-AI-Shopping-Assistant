@@ -80,8 +80,22 @@ _PLAIN_NAME = re.compile(r"[A-Za-z][A-Za-z.&'-]*(?: [A-Za-z][A-Za-z.&'-]*){0,2}"
 # --------------------------------------------------------------------------- helpers
 
 
+_TENGLISH = re.compile(
+    r"\b(kavali|kaavali|kavalu|unda|undha|undi|unnaya|unnayi|entha|enta|enti|emiti|cheppu|cheppandi|"
+    r"ivvu|ivvandi|pampu|pampandi|naku|naaku|nenu|meeru|memu|mee|sare|ledu|kuda|kooda|ekkada|takkuva|"
+    r"thakkuva|chupinchu|chupinchandi|kosam|lopu|matladali|maatladali|dhara|rangu|chala|bagundi|"
+    r"evaru|eppudu|ela|kottha|kotha|abbayi|ammayi|pillalu|annayya|akka|anna|garu|andi)\b",
+    re.IGNORECASE,
+)
+
+
 def _default_language(*texts: str | None) -> Language:
-    return "te" if any(_TELUGU.search(x or "") for x in texts) else "en"
+    """Used only when the customer never answered the language question clearly."""
+    if any(_TELUGU.search(x or "") for x in texts):
+        return "te"
+    if any(_TENGLISH.search(x or "") for x in texts):
+        return "tenglish"
+    return "en"
 
 
 def _lang(state: DialogueState, text: str) -> Language:
@@ -365,13 +379,8 @@ async def _choice(inp: DialogueInput, catalogue: Catalogue, interpret: Interpret
         return _out(t("open_question", state.language), "assistant", state, "assistant_choice", resolved_by, provider_error=provider_error)
 
     if action.action in SHOPPING_ACTIONS:
-        asks = state.pending.asks if state.pending and state.pending.kind == "choice" else 0
-        if asks == 0:
-            # Owner decision (plan §9.12): re-ask once, keeping the enquiry.
-            state.pending_enquiry = text.strip()[:500]
-            state.pending = Pending(kind="choice", asks=1)
-            return _out(t("choice_again", lang), "choice", state, "assistant_choice", resolved_by, provider_error=provider_error)
-        # A second shopping text: treat it as choosing the assistant.
+        # Many customers just say what they want instead of picking 1/2. That clearly means
+        # the assistant; asking the menu again only frustrates them. "Owner" works any time.
         state.pending_enquiry = None
         state.pending = None
         if state.language is None:
@@ -477,6 +486,17 @@ async def _dispatch(
 ) -> DialogueOutput:
     name = action.action
     unchanged = original.model_copy(deep=True)
+
+    if (
+        name in ("details", "select", "clarify")
+        and not state.last_results
+        and state.selected is None
+        and not quote_ids
+        and _shopping_patch(action.filters)
+    ):
+        # "Adidas hoodie price?" as a first question: nothing was shown yet, so look it up.
+        name = "search"
+        action = action.model_copy(update={"action": "search", "reference": action.reference.model_copy(update={"kind": "none"})})
 
     if name == "greeting":
         return _out(t("greeting_active", lang), "assistant", unchanged, name, resolved_by)

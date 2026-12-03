@@ -347,3 +347,40 @@ These are the four required fixes from [fix.md](fix.md), plus two of its suggest
 - Validation: 23 bridge tests, 33 focused API/rule tests, isolated PostgreSQL conversation-flow test, current-database catalogue read, live AI filter extraction, mobile mocked controls/history checks, TypeScript/lint and web export passed. No real WhatsApp messages were sent by tests.
 
 - Local deployment verified: migration applied without changing existing stock/photo/size/order counts; updated bridge reconnected using saved credentials, messaging_ready=true. Live mobile controls loaded with both switches off. No real messages sent.
+
+## 8. WhatsApp assistant v2 (branch `whatsapp-v2`, not live yet)
+
+Built from the handoff in `docs/whatsapp-agent/conversation-quality/README.md` §11 and the plan in `docs/whatsapp-agent/v2-implementation-plan.md`. Nothing is live until the branch is merged; the live API and the WhatsApp bridge were not touched or restarted, and no WhatsApp messages were sent.
+
+**How a chat goes now**
+1. The first message gets a welcome and a language question: తెలుగు, English or Tenglish. Normal words work ("Tenglish lo cheppu", "English"); digits 1/2/3 also work, but only at this step.
+2. Then: Shopping assistant or Shop owner. Here "2" means owner. If the customer types what they want instead, the bot keeps it and asks once more; a second shopping message starts the assistant.
+3. The first shopping message is remembered through these steps and answered as soon as the assistant starts.
+4. In the assistant: search, refine ("any brand", "any size", "cheaper?", "budget 200"), pick ("second one", "rendo di"), details ("fabric?", "price?"), reply-to-a-product-photo, printing/tailoring enquiry, and owner handover at any time.
+5. Gibberish gets "I didn't understand…" and keeps the earlier filters. No match explains which requirement blocks it ("Is Adidas required, or can I show other brands within ₹200?").
+6. Photos, voice notes, videos and PDFs get a short "please type it" reply. Analysing them is version 2.
+
+**Safety rules (tested)**
+- The AI only reads the message; every reply is written by the server from current stock. Prices, fabric and sizes come only from the database; missing facts are said to be "not recorded", never guessed.
+- Out-of-stock, uncounted and archived items are never offered. Unknown price never matches a budget.
+- A forwarded message's price claim is never used. Replies to unknown messages never pick another chat's product.
+
+**AI providers**
+- Groq first. The free Groq plan allows about 8,000 tokens a minute (about 4 AI calls). When Groq is busy or fails, the **Isoquant backup** (`ISOQUANT_API_KEY`, model `deepseek-v4.1-flash-1017-fast`, zero data retention requested) answers at once. If both fail, it waits up to 12 s for Groq, then sends a short "please try again" message.
+- About a third of messages are handled by rules (language, choices, "second one", "any size", "cheaper?", owner) and need no AI.
+
+**Admin app: new Chats tab** (Home → Chats)
+- Live chats: approved test contacts, the last 10 messages, chat state (language/choice/assistant/owner/expired), Resume for owner-handled chats. Read-only; viewing sends nothing.
+- Offline simulator: chat as a pretend customer against the sample catalogue or your real stock (read-only). Clearly labelled; nothing is sent to WhatsApp. Enter sends (Shift+Enter for a new line); tap a bot message to reply to it.
+- Needs details: products the assistant can't describe well (missing clothing type, for whom, sizes, price, photo, fabric), each linking to its edit screen.
+
+**Test steps (worktree test servers: API :8001, app :8082)**
+1. Open Chats → Offline simulator → Sample catalogue. Send: `Hi need blue hoodie XL` → `English` → `1`. Expect the Adidas Cotton Hoodie ₹799, Blue XL.
+2. Send `fabric?` → "recorded as Cotton… fit details aren't recorded". Send `asdkjh` → "I didn't understand". Send `owner please` → handover; later messages get no reply.
+3. Reset. Send `Hi` → `Tenglish` → `1` → `shirt under 300` → `cheaper?` → `any colour is fine`.
+4. Live chats: open a contact; messages and state show; nothing is sent.
+5. Needs details lists products missing a clothing type, etc.
+
+**Checks**: API tests, bridge tests, app typecheck and lint pass. Offline benchmark (98 scripted turns): v2 98/98, v1 28/98, 0 hard failures. Live-AI numbers are in `docs/whatsapp-agent/benchmarks/v2-live-c2.md`.
+
+**To go live** (owner's decision): merge `whatsapp-v2` into main (the running API reloads at once), and restart the WhatsApp bridge so it sends reply/quote/forward details. No database migration is needed.

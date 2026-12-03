@@ -201,15 +201,31 @@ def test_owner_at_language_stage_hands_over():
     assert out.stage == "human" and out.handover
 
 
-def test_choice_stage_shopping_text_reasks_once_then_assists():
+def test_choice_stage_shopping_text_starts_assistant_at_once():
+    """Basic users often type what they want instead of 1/2: that means the assistant."""
     chat = Chat(stage="choice", state=DialogueState(language="en", pending=Pending(kind="choice")),
-                script=Script(search(category="shirt"), search(category="shirt", size="M"),
-                              search(category="shirt", size="M")))
-    out = chat.say("shirts?")
-    assert out.stage == "choice" and out.reply == t("choice_again", "en")
-    assert chat.state.pending_enquiry == "shirts?"
+                script=Script(search(category="shirt", size="M"), search(category="shirt", size="M")))
     out = chat.say("men shirt M")
     assert out.stage == "assistant" and out.shown_product_ids == [2]
+    assert chat.state.pending_enquiry is None
+
+
+def test_default_language_recognises_tenglish():
+    from app.whatsapp_dialogue import _default_language
+
+    assert _default_language("naku shirt kavali") == "tenglish"
+    assert _default_language("shrt rate entha") == "tenglish"
+    assert _default_language("షర్ట్ కావాలి") == "te"
+    assert _default_language("need a shirt") == "en"
+
+
+def test_named_product_with_nothing_shown_is_searched_not_clarified():
+    chat = assistant()
+    chat.script = Script(TurnAction(action="details", detail_topic="price",
+                                    filters=FilterPatch(category=TextPatch(op="set", value="hoodie"),
+                                                        brand=TextPatch(op="set", value="Adidas"))))
+    out = chat.say("Adidas hoodie price?")
+    assert out.action == "search" and out.shown_product_ids == [1]
 
 
 def test_language_switch_mid_session_keeps_context():
