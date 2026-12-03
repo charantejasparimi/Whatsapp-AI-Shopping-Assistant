@@ -37,9 +37,14 @@ export default function Home() {
   return (
     <SafeAreaView style={styles.screen}>
       <View style={[styles.top, { justifyContent: 'space-between' }]}>
-        <Pressable accessibilityRole="link" onPress={() => router.push('/whatsapp')} style={{ minHeight: 44, justifyContent: 'center', paddingRight: 8 }}>
-          <Txt weight={700} style={{ color: '#117C60', fontSize: 15 }}>WhatsApp</Txt>
-        </Pressable>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 16 }}>
+          <Pressable accessibilityRole="link" onPress={() => router.push('/whatsapp')} style={{ minHeight: 44, justifyContent: 'center' }}>
+            <Txt weight={700} style={{ color: '#117C60', fontSize: 15 }}>WhatsApp</Txt>
+          </Pressable>
+          <Pressable accessibilityRole="link" onPress={() => router.push('/chats')} style={{ minHeight: 44, justifyContent: 'center', paddingRight: 8 }}>
+            <Txt weight={700} style={{ color: '#117C60', fontSize: 15 }}>{t('chats.title')}</Txt>
+          </Pressable>
+        </View>
         <LanguageSwitch />
       </View>
 

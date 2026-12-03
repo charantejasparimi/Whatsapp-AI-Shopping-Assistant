@@ -1,5 +1,5 @@
 import { Image } from 'expo-image';
-import { useFocusEffect } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useRef, useState, type ComponentRef } from 'react';
 import { ActivityIndicator, AppState, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -9,6 +9,7 @@ import { TopBar } from '@/components/top-bar';
 import { Txt } from '@/components/txt';
 import { WhatsAppContacts } from '@/components/whatsapp-contacts';
 import { WhatsAppAgent } from '@/components/whatsapp-agent';
+import { setOwnerKey, useOwnerKey } from '@/lib/owner-key';
 import { useWhatsAppPairing } from '@/lib/whatsapp';
 import { colors, fontFamily } from '@/theme';
 
@@ -19,7 +20,8 @@ export default function WhatsApp() {
   const contactsY = useRef(0);
   const [focused, setFocused] = useState(false);
   const [foreground, setForeground] = useState(AppState.currentState !== 'background');
-  const [accessKey, setAccessKey] = useState('');
+  // Shared in-memory unlock with the Chats screen; never persisted.
+  const accessKey = useOwnerKey();
   const [draftKey, setDraftKey] = useState('');
   const [now, setNow] = useState(() => Date.now());
   useFocusEffect(useCallback(() => { setFocused(true); return () => setFocused(false); }, []));
@@ -47,6 +49,7 @@ export default function WhatsApp() {
           <Txt style={styles.muted}>{t('whatsapp.subtitle')}</Txt>
         </View>
         <View style={styles.notice}><Txt weight={600} style={{ color: GREEN, fontSize: 14 }}>{t('whatsappAgent.connectionNotice')}</Txt></View>
+        <Action label={t('chats.openChats')} onPress={() => router.push('/chats')} />
         {pairing.loading && !data && !pairing.error ? <ActivityIndicator color={GREEN} /> : null}
         {pairing.error ? <View style={styles.card} accessibilityRole="alert">
           <Txt weight={700}>{t(needsKey ? 'whatsapp.keyRequired' : pairing.error.status === 403 ? 'whatsapp.accessDenied' : 'common.networkError')}</Txt>
@@ -55,7 +58,7 @@ export default function WhatsApp() {
             <TextInput value={draftKey} onChangeText={setDraftKey} secureTextEntry autoComplete="off" autoCapitalize="none" autoCorrect={false}
               accessibilityLabel={t('whatsapp.ownerKey')} placeholder={t('whatsapp.ownerKey')}
               style={[styles.input, { fontFamily: fontFamily(i18n.language, 400) }]} />
-            <Action label={t('whatsapp.unlock')} disabled={!draftKey.trim()} onPress={() => { setAccessKey(draftKey.trim()); setDraftKey(''); }} />
+            <Action label={t('whatsapp.unlock')} disabled={!draftKey.trim()} onPress={() => { setOwnerKey(draftKey); setDraftKey(''); }} />
           </> : <Action label={t('common.tryAgain')} onPress={pairing.retry} />}
         </View> : null}
         {data ? <View style={styles.card}>
@@ -89,7 +92,7 @@ export default function WhatsApp() {
           <Txt style={styles.step}>{t('whatsapp.step3')}</Txt>
           <Txt style={styles.muted}>{t('whatsapp.scanHint')}</Txt>
         </View>
-        {accessKey ? <Action label={t('whatsapp.lock')} onPress={() => { setAccessKey(''); setDraftKey(''); }} /> : null}
+        {accessKey ? <Action label={t('whatsapp.lock')} onPress={() => { setOwnerKey(''); setDraftKey(''); }} /> : null}
       </ScrollView>
     </SafeAreaView>
   );
