@@ -294,3 +294,36 @@ class OrderFile(Base):
     sort: Mapped[int] = mapped_column(Integer, server_default="0")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+# --- Downloads -------------------------------------------------------------------------------
+
+EXPORT_KINDS = ("stock_xlsx", "stock_pdf", "catalogue_pdf", "photos_zip", "orders_xlsx", "orders_pdf")
+
+
+class Export(Base):
+    """A download the owner asked for. Built in the background, then stored in the bucket."""
+
+    __tablename__ = "exports"
+    __table_args__ = (
+        CheckConstraint(
+            "kind IN ('stock_xlsx', 'stock_pdf', 'catalogue_pdf', 'photos_zip', 'orders_xlsx', 'orders_pdf')",
+            name="exports_kind_check",
+        ),
+        CheckConstraint("lang IN ('en', 'te')", name="exports_lang_check"),
+        CheckConstraint("status IN ('queued', 'running', 'done', 'failed')", name="exports_status_check"),
+        Index("exports_created_at_idx", "created_at"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(String(20))
+    params: Mapped[dict] = mapped_column(JSONB, server_default=text("'{}'::jsonb"))
+    lang: Mapped[str] = mapped_column(String(2), server_default="en")
+    status: Mapped[str] = mapped_column(String(10), server_default="queued")
+    object_key: Mapped[str | None] = mapped_column(String(300))
+    filename: Mapped[str | None] = mapped_column(String(200))
+    content_type: Mapped[str | None] = mapped_column(String(100))
+    bytes: Mapped[int | None] = mapped_column(Integer)
+    error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

@@ -6,7 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 
 import { ChevronRight } from '@/components/icons';
-import { CloseIcon, PhotoIcon, PlusIcon, SearchIcon } from '@/components/icons-extra';
+import { CloseIcon, DownloadIcon, PhotoIcon, PlusIcon, SearchIcon } from '@/components/icons-extra';
 import { CatalogSelect } from '@/components/catalog-select';
 import { StockTabs } from '@/components/stock-tabs';
 import { SideScreen } from '@/components/side-screen';
@@ -52,7 +52,16 @@ export default function StockList() {
       title={t('stock.title')}
       subtitle={s ? `${t('stock.piecesCount', { count: s.pieces })} · ${t('stock.modelsCount', { count: s.models })}` : undefined}
       color={colors.stock}
-      deep={colors.stockDeep}>
+      deep={colors.stockDeep}
+      action={
+        <Pressable
+          accessibilityRole="link"
+          accessibilityLabel={t('download.title')}
+          onPress={() => router.push('/download')}
+          style={styles.downloadBtn}>
+          <DownloadIcon />
+        </Pressable>
+      }>
       <StockTabs active="items" />
       <View style={styles.searchWrap}>
         <View style={styles.search}>
@@ -242,6 +251,7 @@ function ModelRow({ m }: { m: StockModel }) {
 }
 
 const styles = StyleSheet.create({
+  downloadBtn: { width: 48, height: 48, borderRadius: 14, backgroundColor: 'rgba(255,255,255,0.22)', alignItems: 'center', justifyContent: 'center' },
   searchWrap: { paddingHorizontal: 20, paddingTop: 14, paddingBottom: 10 },
   search: {
     flexDirection: 'row',

@@ -52,3 +52,11 @@ export function BarChartIcon({ size = 16, color = '#1C1B1A' }: Props) {
     </Svg>
   );
 }
+
+export function DownloadIcon({ size = 22, color = '#fff' }: Props) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round">
+      <Path d="M12 4v11M7 11l5 5 5-5M5 20h14" />
+    </Svg>
+  );
+}

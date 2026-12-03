@@ -16,10 +16,13 @@ export function SideScreen({
   color,
   deep,
   subtitle,
+  action,
   children,
 }: {
   title: string;
   subtitle?: string;
+  // Optional button at the right of the title, e.g. the Download icon.
+  action?: ReactNode;
   color: string;
   deep: string;
   children?: ReactNode;
@@ -39,10 +42,15 @@ export function SideScreen({
           </Link>
           <LanguageSwitch variant="onColor" activeColor={deep} />
         </View>
-        <Txt weight={700} style={styles.title} accessibilityRole="header">
-          {title}
-        </Txt>
-        {subtitle ? <Txt style={styles.subtitle}>{subtitle}</Txt> : null}
+        <View style={styles.titleRow}>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Txt weight={700} style={styles.title} accessibilityRole="header">
+              {title}
+            </Txt>
+            {subtitle ? <Txt style={styles.subtitle}>{subtitle}</Txt> : null}
+          </View>
+          {action}
+        </View>
       </SafeAreaView>
       <View style={styles.body}>{children}</View>
     </SafeAreaView>
@@ -54,6 +62,7 @@ const styles = StyleSheet.create({
   header: { paddingHorizontal: 20, paddingTop: 8, paddingBottom: 18, borderBottomLeftRadius: 24, borderBottomRightRadius: 24 },
   headerRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
   back: { flexDirection: 'row', alignItems: 'center', gap: 2, minHeight: 48 },
+  titleRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 12 },
   title: { color: '#fff', fontSize: 30, letterSpacing: -0.3, marginTop: 4 },
   subtitle: { color: '#fff', fontSize: 14, opacity: 0.95, marginTop: 2 },
   body: { flex: 1 },

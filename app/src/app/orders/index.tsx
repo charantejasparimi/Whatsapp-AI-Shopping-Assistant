@@ -6,7 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 
 import { ChevronRight } from '@/components/icons';
-import { BarChartIcon, CloseIcon, PlusIcon, SearchIcon } from '@/components/icons-extra';
+import { BarChartIcon, CloseIcon, DownloadIcon, PlusIcon, SearchIcon } from '@/components/icons-extra';
 import { SideScreen } from '@/components/side-screen';
 import { Txt } from '@/components/txt';
 import { shortDate, statusColours, useArchiveOrder, useOrders, useOrderSummary, type OrderRow, type OrderType } from '@/lib/orders';
@@ -41,7 +41,16 @@ export default function OrdersList() {
       title={t('orders.title')}
       subtitle={openCount != null ? t(type === 'tailoring' ? 'orders.subTailoring' : 'orders.subPrinting', { count: openCount }) : undefined}
       color={colors.orders}
-      deep={colors.ordersDeep}>
+      deep={colors.ordersDeep}
+      action={
+        <Pressable
+          accessibilityRole="link"
+          accessibilityLabel={t('download.title')}
+          onPress={() => router.push('/download')}
+          style={styles.downloadBtn}>
+          <DownloadIcon />
+        </Pressable>
+      }>
       <View style={styles.tabs} accessibilityRole="tablist">
         {(['tailoring', 'printing'] as const).map((k) => {
           const on = type === k;
@@ -197,6 +206,7 @@ function OrderRowView({ o }: { o: OrderRow }) {
 }
 
 const styles = StyleSheet.create({
+  downloadBtn: { width: 48, height: 48, borderRadius: 14, backgroundColor: 'rgba(255,255,255,0.22)', alignItems: 'center', justifyContent: 'center' },
   tabs: { marginHorizontal: 20, marginTop: 14, backgroundColor: colors.chip, borderRadius: 14, padding: 4, flexDirection: 'row', gap: 4 },
   tab: { flex: 1, minWidth: 0, minHeight: 46, borderRadius: 11, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6 },
   // Sized to its content (flex: 0 means zero width on web).

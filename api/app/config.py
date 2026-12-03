@@ -36,6 +36,14 @@ class Settings(BaseSettings):
     ai_vision_model: str = "qwen/qwen3.8-27b"
     ai_speech_model: str = "whisper-large-v3"
 
+    # Shop name printed on downloads (stock list, catalogue, orders list). Empty = no name line.
+    shop_name: str = ""
+
+    # Isolated QR-only bridge; keys stay server-side.
+    whatsapp_bridge_url: str = "http://127.0.0.1:3002"
+    whatsapp_bridge_secret: str = ""
+    whatsapp_admin_key: str = ""
+
     # "production" hides the /checks endpoints used to prove each service works.
     app_env: str = "development"
 
