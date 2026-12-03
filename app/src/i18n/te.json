@@ -83,7 +83,21 @@
     "piecesCount_one": "{{count}} ముక్క",
     "piecesCount_other": "{{count}} ముక్కలు",
     "modelsCount_one": "{{count}} మోడల్",
-    "modelsCount_other": "{{count}} మోడల్స్"
+    "modelsCount_other": "{{count}} మోడల్స్",
+    "photos": "{{colour}} ఫోటోలు",
+    "photosCount_one": "{{count}} ఫోటో",
+    "photosCount_other": "{{count}} ఫోటోలు",
+    "noneYet": "ఇంకా లేవు",
+    "noPhotoFor": "{{colour}} కి ఇంకా ఫోటో లేదు. ఇప్పుడు లేదా తర్వాత జోడించవచ్చు.",
+    "addPhoto": "ఫోటో జోడించండి",
+    "camera": "కెమెరా",
+    "gallery": "గ్యాలరీ",
+    "uploading": "{{total}} లో {{done}} అప్‌లోడ్ అవుతోంది…",
+    "uploadFailed": "ఫోటో అప్‌లోడ్ కాలేదు. ఇంటర్నెట్ చూసి మళ్ళీ ప్రయత్నించండి.",
+    "permission": "ఫోటోలు జోడించడానికి ఫోన్ సెట్టింగ్స్‌లో ఫోటో అనుమతి ఇవ్వండి.",
+    "removePhoto": "ఫోటో తొలగించండి",
+    "photoRemoved": "ఫోటో తొలగించబడింది",
+    "photoOf": "{{colour}} ఫోటో {{n}}"
   },
   "orders": {
     "title": "ఆర్డర్లు"

@@ -4,7 +4,8 @@ import { request } from './api';
 
 export type PaletteColour = { key: string; name_en: string; name_te: string; hex: string };
 export type Size = { label: string; qty: number; low: boolean };
-export type Colour = PaletteColour & { id: number; sizes: Size[]; pieces: number };
+export type Photo = { id: number; url: string; thumb_url: string; width: number; height: number };
+export type Colour = PaletteColour & { id: number; sizes: Size[]; pieces: number; photos: Photo[] };
 export type Brand = { id: number; name_en: string; name_te: string | null };
 export type StockModel = {
   id: number;
@@ -20,6 +21,7 @@ export type StockModel = {
   pieces: number;
   low: boolean;
   sizes: string[];
+  cover: Photo | null;
 };
 export type Summary = { models: number; pieces: number; low_models: number };
 export type ModelFields = {

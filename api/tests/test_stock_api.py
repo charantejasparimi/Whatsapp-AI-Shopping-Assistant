@@ -20,7 +20,10 @@ pytestmark = pytest.mark.skipif(
 def client():
     from app.main import app
 
+    from datetime import UTC, datetime
+
     brand = f"Test Brand {secrets.token_hex(4)}"
+    started = datetime.now(UTC)
     with TestClient(app) as c:
         c.brand = brand
         yield c
@@ -33,6 +36,13 @@ def client():
                     text("DELETE FROM models WHERE brand_id IN (SELECT id FROM brands WHERE name_en = :b)"), {"b": brand}
                 )
                 await conn.execute(text("DELETE FROM brands WHERE name_en = :b"), {"b": brand})
+                keys = (await conn.execute(text("DELETE FROM uploads WHERE created_at > :t RETURNING object_key"), {"t": started})).scalars().all()
+            if keys:
+                from app.storage import get_s3
+
+                get_s3().delete_objects(
+                    Bucket=get_settings().neon_storage_bucket, Delete={"Objects": [{"Key": k} for k in keys]}
+                )
 
         c.portal.call(cleanup)
 
@@ -133,3 +143,68 @@ def test_bad_input_is_rejected(client):
     assert client.post("/stock/models", json={"brand": client.brand, "title_en": "X", "colours": [{"key": "rainbow"}]}).status_code == 422
     assert client.post("/stock/models", json={"brand": " ", "title_en": "X"}).status_code == 422
     assert client.post("/stock/adjust", json={"colour_id": 1, "size_label": "L", "delta": 0}).status_code == 422
+
+
+def _upload_photo(client, photo: bytes, thumb: bytes):
+    import httpx
+
+    r = client.post("/uploads/photo", json={"bytes": len(photo), "thumb_bytes": len(thumb)})
+    assert r.status_code == 201, r.text
+    up = r.json()
+    for url, body in ((up["put_url"], photo), (up["thumb_put_url"], thumb)):
+        put = httpx.put(url, content=body, headers={"Content-Type": "image/jpeg"}, timeout=60)
+        assert put.status_code == 200, put.text
+    return up
+
+
+def test_photo_upload_attach_view_remove_restore(client):
+    import httpx
+
+    m = new_model(client)
+    grey = m["colours"][0]
+    photo, thumb = secrets.token_bytes(3000), secrets.token_bytes(500)
+    up = _upload_photo(client, photo, thumb)
+
+    r = client.post(
+        f"/stock/colours/{grey['id']}/photos",
+        json={"upload_id": up["upload_id"], "thumb_upload_id": up["thumb_upload_id"], "width": 1200, "height": 1600},
+    )
+    assert r.status_code == 201, r.text
+    m = r.json()
+    p = m["colours"][0]["photos"][0]
+    assert m["cover"]["id"] == p["id"]
+    # The signed links serve exactly what was uploaded; the bucket itself stays private.
+    assert httpx.get(p["url"], timeout=60).content == photo
+    assert httpx.get(p["thumb_url"], timeout=60).content == thumb
+    assert httpx.get(p["url"].split("?")[0], timeout=60).status_code in (401, 403)
+
+    # An upload can only be attached once.
+    again = client.post(
+        f"/stock/colours/{grey['id']}/photos",
+        json={"upload_id": up["upload_id"], "thumb_upload_id": up["thumb_upload_id"], "width": 1, "height": 1},
+    )
+    assert again.status_code == 404
+
+    m = client.post(f"/stock/photos/{p['id']}/remove").json()
+    assert m["colours"][0]["photos"] == [] and m["cover"] is None
+    m = client.post(f"/stock/photos/{p['id']}/restore").json()
+    assert [x["id"] for x in m["colours"][0]["photos"]] == [p["id"]]
+
+
+def test_attach_refuses_missing_or_wrong_size_files(client):
+    import httpx
+
+    m = new_model(client)
+    cid = m["colours"][0]["id"]
+    # Presigned but never uploaded.
+    up = client.post("/uploads/photo", json={"bytes": 1000, "thumb_bytes": 100}).json()
+    r = client.post(f"/stock/colours/{cid}/photos", json={"upload_id": up["upload_id"], "thumb_upload_id": up["thumb_upload_id"], "width": 1, "height": 1})
+    assert r.status_code == 409
+    # The signed URL only accepts the exact size that was declared.
+    put = httpx.put(up["put_url"], content=b"x" * 999, headers={"Content-Type": "image/jpeg"}, timeout=60)
+    assert put.status_code >= 400
+
+
+def test_upload_size_limits(client):
+    assert client.post("/uploads/photo", json={"bytes": 2_000_000, "thumb_bytes": 100}).status_code == 422
+    assert client.post("/uploads/photo", json={"bytes": 1000, "thumb_bytes": 300_000}).status_code == 422

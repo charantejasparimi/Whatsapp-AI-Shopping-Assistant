@@ -5,6 +5,7 @@ import { ActivityIndicator, Pressable, ScrollView, StyleSheet, TextInput, View }
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 
+import { ColourPhotos } from '@/components/colour-photos';
 import { CheckIcon, PlusIcon } from '@/components/icons-extra';
 import { PalettePicker } from '@/components/palette-picker';
 import { TopBar } from '@/components/top-bar';
@@ -110,6 +111,8 @@ export default function ModelDetail() {
             </Txt>
           </Pressable>
         </ScrollView>
+
+        {selected ? <ColourPhotos key={`photos-${selected.id}`} modelId={id} colour={selected} /> : null}
 
         {selected ? (
           <SizeGrid key={selected.id} modelId={id} colour={selected} onError={setNotice} />

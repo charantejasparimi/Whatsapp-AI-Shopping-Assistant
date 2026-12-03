@@ -83,6 +83,12 @@ class Colour(Base):
     sizes: Mapped[list["ColourSize"]] = relationship(
         order_by="ColourSize.sort", cascade="all, delete-orphan", lazy="selectin"
     )
+    photos: Mapped[list["Photo"]] = relationship(
+        order_by="Photo.sort, Photo.id",
+        primaryjoin="and_(Photo.colour_id == Colour.id, Photo.deleted_at.is_(None))",
+        viewonly=True,
+        lazy="selectin",
+    )
 
 
 class ColourSize(Base):
@@ -108,3 +114,37 @@ class StockMovement(Base):
     qty_after: Mapped[int] = mapped_column(Integer)
     reason: Mapped[str] = mapped_column(Text)  # "initial", "adjust"
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class Upload(Base):
+    """A file the app was given a presigned URL for. Pending until a photo row uses it,
+    so files that were never attached can be cleaned up."""
+
+    __tablename__ = "uploads"
+    __table_args__ = (CheckConstraint("status IN ('pending', 'attached')", name="uploads_status_check"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    object_key: Mapped[str] = mapped_column(String(200), unique=True)
+    content_type: Mapped[str] = mapped_column(String(60))
+    bytes: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(10), server_default="pending")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class Photo(Base):
+    """A photo of one colour of a model (1600 px JPEG plus a 400 px thumbnail)."""
+
+    __tablename__ = "photos"
+    __table_args__ = (Index("photos_colour_idx", "colour_id", "sort"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    colour_id: Mapped[int] = mapped_column(ForeignKey("colours.id", ondelete="CASCADE"))
+    object_key: Mapped[str] = mapped_column(String(200))
+    thumb_key: Mapped[str] = mapped_column(String(200))
+    width: Mapped[int] = mapped_column(Integer)
+    height: Mapped[int] = mapped_column(Integer)
+    bytes: Mapped[int] = mapped_column(Integer)
+    sort: Mapped[int] = mapped_column(Integer, server_default="0")
+    source_collage_id: Mapped[int | None] = mapped_column(Integer)  # set by the collage split (phase 5)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

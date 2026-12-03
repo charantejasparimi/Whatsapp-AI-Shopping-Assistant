@@ -1,3 +1,4 @@
+import { Image } from 'expo-image';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useDeferredValue, useEffect, useState } from 'react';
 import { ActivityIndicator, FlatList, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
@@ -163,10 +164,16 @@ function ModelRow({ m }: { m: StockModel }) {
       onPress={() => router.push(`/stock/${m.id}`)}
       style={({ pressed }) => [styles.row, pressed && { backgroundColor: '#FBF8F2' }]}>
       <View style={styles.thumb}>
-        <PhotoIcon />
-        <Txt weight={600} style={{ fontSize: 11, color: colors.muted }}>
-          {t('stock.noPhoto')}
-        </Txt>
+        {m.cover ? (
+          <Image source={{ uri: m.cover.thumb_url, cacheKey: `thumb-${m.cover.id}` }} style={styles.thumbImg} contentFit="cover" transition={150} />
+        ) : (
+          <>
+            <PhotoIcon />
+            <Txt weight={600} style={{ fontSize: 11, color: colors.muted }}>
+              {t('stock.noPhoto')}
+            </Txt>
+          </>
+        )}
       </View>
       <View style={{ flex: 1, minWidth: 0 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
@@ -241,7 +248,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 4,
+    overflow: 'hidden',
   },
+  thumbImg: { width: '100%', height: '100%' },
   meta: { fontSize: 13, color: colors.muted, marginTop: 2 },
   dots: { flexDirection: 'row', gap: 5, marginTop: 8, flexWrap: 'wrap' },
   dot: { width: 16, height: 16, borderRadius: 999, borderWidth: 1, borderColor: 'rgba(0,0,0,0.15)' },

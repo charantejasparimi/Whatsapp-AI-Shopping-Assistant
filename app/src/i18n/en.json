@@ -83,7 +83,21 @@
     "piecesCount_one": "{{count}} piece",
     "piecesCount_other": "{{count}} pieces",
     "modelsCount_one": "{{count}} model",
-    "modelsCount_other": "{{count}} models"
+    "modelsCount_other": "{{count}} models",
+    "photos": "{{colour}} photos",
+    "photosCount_one": "{{count}} photo",
+    "photosCount_other": "{{count}} photos",
+    "noneYet": "none yet",
+    "noPhotoFor": "No photo for {{colour}} yet. You can add it now or later.",
+    "addPhoto": "Add photo",
+    "camera": "Camera",
+    "gallery": "Gallery",
+    "uploading": "Uploading {{done}} of {{total}}…",
+    "uploadFailed": "A photo could not be uploaded. Check the internet and try again.",
+    "permission": "Allow photo access in your phone settings to add photos.",
+    "removePhoto": "Remove photo",
+    "photoRemoved": "Photo removed",
+    "photoOf": "{{colour}} photo {{n}}"
   },
   "orders": {
     "title": "Orders"

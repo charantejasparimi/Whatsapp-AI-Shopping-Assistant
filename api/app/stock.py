@@ -11,8 +11,9 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import Db
-from app.models import Brand, Colour, ColourSize, Model, StockMovement
+from app.models import Brand, Colour, ColourSize, Model, Photo, StockMovement
 from app.palette import PALETTE, normalize_size, size_sort
+from app.uploads import claim, presign_get
 
 router = APIRouter(prefix="/stock", tags=["stock"])
 
@@ -95,6 +96,13 @@ class ModelUpdate(ModelFields):
     brand: str | None = Field(default=None, max_length=80)
 
 
+class PhotoIn(BaseModel):
+    upload_id: int
+    thumb_upload_id: int
+    width: int = Field(gt=0, le=10_000)
+    height: int = Field(gt=0, le=10_000)
+
+
 class AdjustIn(BaseModel):
     colour_id: int
     size_label: str
@@ -111,6 +119,7 @@ class AdjustIn(BaseModel):
 def _colour_out(c: Colour, threshold: int) -> dict:
     en, te, hex_ = PALETTE.get(c.key, (c.key, c.key, "#999999"))
     sizes = [{"label": s.size_label, "qty": s.qty, "low": s.qty <= threshold} for s in c.sizes]
+    photos = [_photo_out(p) for p in c.photos]
     return {
         "id": c.id,
         "key": c.key,
@@ -119,6 +128,18 @@ def _colour_out(c: Colour, threshold: int) -> dict:
         "hex": hex_,
         "sizes": sizes,
         "pieces": sum(s.qty for s in c.sizes),
+        "photos": photos,
+    }
+
+
+def _photo_out(p: Photo) -> dict:
+    # Private bucket: the app gets short-lived signed links (made locally, no network call).
+    return {
+        "id": p.id,
+        "url": presign_get(p.object_key),
+        "thumb_url": presign_get(p.thumb_key),
+        "width": p.width,
+        "height": p.height,
     }
 
 
@@ -137,6 +158,7 @@ def _model_out(m: Model) -> dict:
         "colours": colours,
         "pieces": sum(c["pieces"] for c in colours),
         "low": any(s["low"] for c in colours for s in c["sizes"]),
+        "cover": next((c["photos"][0] for c in colours if c["photos"]), None),
         "sizes": sorted({s["label"] for c in colours for s in c["sizes"]}, key=size_sort),
     }
 
@@ -357,3 +379,49 @@ async def adjust(body: AdjustIn, db: Db):
     )
     await db.commit()
     return {"colour_id": body.colour_id, "size_label": label, "qty": row.qty}
+
+
+@router.post("/colours/{colour_id}/photos", status_code=status.HTTP_201_CREATED)
+async def add_photo(colour_id: int, body: PhotoIn, db: Db):
+    """Attach an uploaded photo (and its thumbnail) to a colour."""
+    colour = await db.get(Colour, colour_id)
+    if colour is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Colour not found")
+    main = await claim(db, body.upload_id)
+    thumb = await claim(db, body.thumb_upload_id)
+    sort = max((p.sort for p in colour.photos), default=-1) + 1
+    db.add(
+        Photo(
+            colour_id=colour.id,
+            object_key=main.object_key,
+            thumb_key=thumb.object_key,
+            width=body.width,
+            height=body.height,
+            bytes=main.bytes,
+            sort=sort,
+        )
+    )
+    await db.execute(text("UPDATE models SET updated_at = now() WHERE id = :id"), {"id": colour.model_id})
+    await db.commit()
+    return _model_out(await _load(db, colour.model_id))
+
+
+async def _set_photo_deleted(db: AsyncSession, photo_id: int, deleted: bool) -> dict:
+    photo = await db.get(Photo, photo_id)
+    if photo is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Photo not found")
+    photo.deleted_at = datetime.now(UTC) if deleted else None
+    colour = await db.get(Colour, photo.colour_id)
+    await db.commit()
+    return _model_out(await _load(db, colour.model_id))
+
+
+@router.post("/photos/{photo_id}/remove")
+async def remove_photo(photo_id: int, db: Db):
+    """Hide a photo. The file stays in the bucket so it can be restored."""
+    return await _set_photo_deleted(db, photo_id, True)
+
+
+@router.post("/photos/{photo_id}/restore")
+async def restore_photo(photo_id: int, db: Db):
+    return await _set_photo_deleted(db, photo_id, False)
