@@ -274,6 +274,7 @@ class InterpretResult:
     action: TurnAction | None
     error: InterpretError | None = None
     latency_ms: float = 0.0
+    provider: Literal["groq", "backup"] = "groq"  # which AI produced the action (or failed last)
 
 
 Interpreter = Callable[[InterpretRequest], Awaitable[InterpretResult]]

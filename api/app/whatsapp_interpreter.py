@@ -11,8 +11,10 @@ import json
 import re
 import time
 from dataclasses import asdict
+from collections.abc import Awaitable, Callable
 from typing import Any, get_args
 
+import httpx
 from groq import APIConnectionError, APIError, APITimeoutError, BadRequestError, RateLimitError
 from pydantic import ValidationError
 
@@ -264,11 +266,90 @@ async def _create_paced(client: Any, req: InterpretRequest, *, fallback: bool, m
             waited += wait
 
 
+Backup = Callable[[InterpretRequest], Awaitable[InterpretResult]]
+
+
+async def backup_interpret(req: InterpretRequest, http: Any = None) -> InterpretResult:
+    """The backup AI (Isoquant, OpenAI-compatible, zero data retention). Never raises."""
+    start = time.perf_counter()
+    s = get_settings()
+
+    def done(action: TurnAction | None, error: str | None) -> InterpretResult:
+        return InterpretResult(action, error, (time.perf_counter() - start) * 1000, provider="backup")
+
+    if not s.isoquant_api_key:
+        return done(None, "no_key")
+    body = {
+        "model": s.fallback_ai_model,
+        "messages": build_messages(req),
+        "temperature": 0,
+        "max_tokens": 1024,
+        "reasoning_effort": "low",
+        "response_format": {
+            "type": "json_schema",
+            "json_schema": {"name": "turn_action", "strict": True, "schema": TURN_ACTION_SCHEMA},
+        },
+    }
+    headers = {"Authorization": f"Bearer {s.isoquant_api_key}", "Isoquant-ZDR": "required"}
+    try:
+        if http is None:
+            async with httpx.AsyncClient(timeout=15) as client:
+                r = await client.post(s.fallback_ai_url, json=body, headers=headers)
+        else:
+            r = await http.post(s.fallback_ai_url, json=body, headers=headers)
+        if r.status_code == 429:
+            return done(None, "rate_limited")
+        if r.status_code >= 400:
+            return done(None, "provider")
+        choices = r.json().get("choices") or []
+        content = choices[0].get("message", {}).get("content") if choices else None
+        action, error = _parse(content)
+        return done(action, error)
+    except httpx.TimeoutException:
+        return done(None, "timeout")
+    except Exception:  # noqa: BLE001 - the dialogue must keep working whatever the provider does
+        return done(None, "provider")
+
+
+def _default_backup() -> Backup | None:
+    return backup_interpret if getattr(get_settings(), "isoquant_api_key", None) else None
+
+
 async def groq_interpret(
-    req: InterpretRequest, client: Any = None, *, rate_limit_wait: float = 12.0
+    req: InterpretRequest,
+    client: Any = None,
+    *,
+    rate_limit_wait: float = 12.0,
+    backup: Backup | None = None,
 ) -> InterpretResult:
-    """Never raises. `client` is an AsyncGroq-like object (injectable for tests).
-    `rate_limit_wait`: total seconds to wait out Groq rate limits before giving up."""
+    """Interpret one turn. Never raises.
+
+    Groq first. If Groq fails or is rate limited, the backup AI answers at once (no waiting).
+    Only if the backup also fails do we wait out a Groq rate limit (up to `rate_limit_wait` s).
+    `client` (AsyncGroq-like) and `backup` are injectable; an injected client means tests,
+    so the configured backup is not used unless passed explicitly."""
+    if backup is None and client is None:
+        backup = _default_backup()
+    if backup is None:
+        return await _groq_once(req, client, rate_limit_wait=rate_limit_wait)
+    start = time.perf_counter()
+    first = await _groq_once(req, client, rate_limit_wait=0)
+    if first.action is not None:
+        return first
+    second = await backup(req)
+    if second.action is not None:
+        second.latency_ms = (time.perf_counter() - start) * 1000
+        return second
+    if first.error == "rate_limited" and rate_limit_wait > 0:
+        third = await _groq_once(req, client, rate_limit_wait=rate_limit_wait)
+        third.latency_ms = (time.perf_counter() - start) * 1000
+        return third
+    first.latency_ms = (time.perf_counter() - start) * 1000
+    return first
+
+
+async def _groq_once(req: InterpretRequest, client: Any = None, *, rate_limit_wait: float = 12.0) -> InterpretResult:
+    """Groq only. `rate_limit_wait`: total seconds to wait out Groq rate limits before giving up."""
     start = time.perf_counter()
 
     def done(action: TurnAction | None, error: str | None) -> InterpretResult:

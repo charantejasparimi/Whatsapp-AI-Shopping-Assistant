@@ -527,3 +527,28 @@ def test_telugu_brand_transliteration_is_kept():
     chat.script = Script(search(category="hoodie", brand="Adidas"))
     out = chat.say("అడిడాస్ హూడీ కావాలి")
     assert out.shown_product_ids == [1] and chat.state.filters.brand == "Adidas"
+
+
+def test_cheaper_keeps_filters_and_lowers_budget_without_the_model():
+    """'Cheaper?' after results lowers the budget under the cheapest shown price; no model call."""
+    import asyncio
+
+    from app.whatsapp_dialogue import handle_turn
+    from app.whatsapp_types import DialogueInput, DialogueState, Filters
+
+    from app.whatsapp_catalogue import FixtureCatalogue
+
+    cat = FixtureCatalogue(inventory())
+    first = asyncio.run(cat.search(Filters(category="shirt")))
+    assert first, "fixture has shirts"
+    state = DialogueState(language="en", filters=Filters(category="shirt"), last_results=[p.id for p in first])
+
+    async def no_model(req):
+        raise AssertionError("model should not be called")
+
+    out = asyncio.run(handle_turn(DialogueInput("cheaper?", "assistant", state), cat, no_model))
+    cheapest = min(p.price for p in first if p.price is not None)
+    assert out.state.filters.category == "shirt"
+    assert out.state.filters.budget == float(cheapest) - 1
+    assert out.resolved_by == "rule"
+    assert out.reply

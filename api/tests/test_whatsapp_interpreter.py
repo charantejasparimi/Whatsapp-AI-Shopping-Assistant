@@ -383,3 +383,92 @@ def test_retry_after_parses_groq_headers():
     assert _retry_after(_rate_limit_error("1m6.5s")) == 66.5
     assert _retry_after(_rate_limit_error("51.495s")) == 51.495
     assert _retry_after(_rate_limit_error("")) is None
+
+
+def _hi_req():
+    from app.whatsapp_types import InterpretRequest
+
+    return InterpretRequest("assistant", "en", {}, [], None, None, None, False, [], "hi")
+
+
+def test_backup_answers_when_groq_is_rate_limited(monkeypatch):
+    import asyncio
+
+    from app import whatsapp_interpreter as wi
+    from app.whatsapp_types import InterpretResult, TurnAction
+
+    slept = []
+
+    async def fake_sleep(s):
+        slept.append(s)
+
+    monkeypatch.setattr(wi.asyncio, "sleep", fake_sleep)
+    calls = []
+
+    async def backup(req):
+        calls.append(req.message)
+        return InterpretResult(TurnAction(action="greeting"), provider="backup")
+
+    groq = _FlakyClient(fails=5, retry_after="10", content=TurnAction(action="thanks").model_dump_json())
+    result = asyncio.run(wi.groq_interpret(_hi_req(), groq, backup=backup))
+    assert result.provider == "backup" and result.action.action == "greeting"
+    assert calls == ["hi"] and slept == []  # no waiting: the backup answers at once
+    assert groq.calls == 1
+
+
+def test_groq_waits_only_when_backup_also_fails(monkeypatch):
+    import asyncio
+
+    from app import whatsapp_interpreter as wi
+    from app.whatsapp_types import InterpretResult, TurnAction
+
+    async def fake_sleep(s):
+        pass
+
+    monkeypatch.setattr(wi.asyncio, "sleep", fake_sleep)
+
+    async def broken_backup(req):
+        return InterpretResult(None, "provider", provider="backup")
+
+    groq = _FlakyClient(fails=1, retry_after="2", content=TurnAction(action="thanks").model_dump_json())
+    result = asyncio.run(wi.groq_interpret(_hi_req(), groq, backup=broken_backup))
+    assert result.provider == "groq" and result.action.action == "thanks"
+
+
+def test_injected_client_never_uses_configured_backup(monkeypatch):
+    import asyncio
+
+    from app import whatsapp_interpreter as wi
+    from app.whatsapp_types import TurnAction
+
+    monkeypatch.setattr(wi, "_default_backup", lambda: (_ for _ in ()).throw(AssertionError("backup used")))
+    groq = _FlakyClient(fails=0, retry_after="1", content=TurnAction(action="thanks").model_dump_json())
+    assert asyncio.run(wi.groq_interpret(_hi_req(), groq)).action.action == "thanks"
+
+
+def test_backup_interpret_parses_and_maps_errors(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+
+    from app import whatsapp_interpreter as wi
+    from app.whatsapp_types import TurnAction
+
+    monkeypatch.setattr(wi, "get_settings", lambda: SimpleNamespace(
+        isoquant_api_key="k", fallback_ai_url="https://example.invalid/v1", fallback_ai_model="m"))
+
+    class Http:
+        def __init__(self, status, payload):
+            self.status, self.payload, self.sent = status, payload, None
+
+        async def post(self, url, json, headers):
+            self.sent = (url, json, headers)
+            return SimpleNamespace(status_code=self.status, json=lambda: self.payload)
+
+    ok = {"choices": [{"message": {"content": TurnAction(action="greeting").model_dump_json()}}]}
+    http = Http(200, ok)
+    r = asyncio.run(wi.backup_interpret(_hi_req(), http))
+    assert r.action.action == "greeting" and r.provider == "backup"
+    assert http.sent[2]["Isoquant-ZDR"] == "required" and http.sent[1]["model"] == "m"
+    assert asyncio.run(wi.backup_interpret(_hi_req(), Http(429, {}))).error == "rate_limited"
+    assert asyncio.run(wi.backup_interpret(_hi_req(), Http(500, {}))).error == "provider"
+    assert asyncio.run(wi.backup_interpret(_hi_req(), Http(200, {"choices": []}))).error == "invalid_json"

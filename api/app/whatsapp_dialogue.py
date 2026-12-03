@@ -57,6 +57,7 @@ from app.whatsapp_types import (
     Interpreter,
     InterpretRequest,
     InterpretResult,
+    NumberPatch,
     Language,
     OutgoingImage,
     Pending,
@@ -404,7 +405,7 @@ async def _assistant(
     probe = DialogueInput(text=text, stage="assistant", state=state, history=inp.history,
                           reply_to_id=inp.reply_to_id, quoted_text=inp.quoted_text, is_forwarded=inp.is_forwarded)
 
-    action = rule_action(probe)
+    action = rule_action(probe) or await _cheaper_action(text, state, catalogue)
     resolved_by = "rule"
     provider_error = None
     if action is None:
@@ -417,6 +418,25 @@ async def _assistant(
     out = await _dispatch(action, inp, state, original, catalogue, lang, quote_kind, quote_ids, resolved_by)
     out.provider_error = provider_error
     return out
+
+
+_CHEAPER = re.compile(
+    r"\b(cheaper|cheap|less(er)? price|low(er)? price|lower|budget less|takkuva|thakkuva|inka takkuva)\b|తక్కువ",
+    re.IGNORECASE,
+)
+
+
+async def _cheaper_action(text: str, state: DialogueState, catalogue: Catalogue) -> TurnAction | None:
+    """'Cheaper?' after results: keep every other filter and set the budget just under the
+    cheapest price shown. Short messages only; a longer one goes to the model."""
+    if len(text.split()) > 5 or not _CHEAPER.search(text):
+        return None
+    ids = state.last_results or ([state.selected] if state.selected else [])
+    prices = [p.price for p in (await _facts(catalogue, ids)).values() if p.price is not None]
+    if not prices or min(prices) <= 1:
+        return None
+    budget = float(min(prices)) - 1
+    return TurnAction(action="refine", filters=FilterPatch(budget=NumberPatch(op="set", value=budget)))
 
 
 async def _fallback(

@@ -35,6 +35,11 @@ class Settings(BaseSettings):
     ai_model: str = "openai/gpt-oss-120b"
     ai_vision_model: str = "qwen/qwen3.8-27b"
     ai_speech_model: str = "whisper-large-v3"
+    # Backup AI for the WhatsApp assistant when Groq fails or is rate limited.
+    # OpenAI-compatible; requests ask for zero data retention.
+    isoquant_api_key: str | None = None
+    fallback_ai_url: str = "https://api.isoquant.ai/v1/chat/completions"
+    fallback_ai_model: str = "deepseek-v4.1-flash-1017-fast"
 
     # Shop name printed on downloads (stock list, catalogue, orders list). Empty = no name line.
     shop_name: str = ""
