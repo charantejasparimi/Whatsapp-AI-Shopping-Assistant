@@ -1,0 +1,18 @@
+{
+  "name": "shop",
+  "private": true,
+  "description": "Tailor shop admin: Expo app in /app, FastAPI server in /api",
+  "scripts": {
+    "build": "npm run build:app && npm run check:api",
+    "build:app": "npm --prefix app run build:web",
+    "check:api": "cd api && uv run python -m compileall -q app && uv run pytest -q",
+    "dev:api": "cd api && uv run uvicorn app.main:app --reload --port 8000",
+    "dev:app": "npm --prefix app run start",
+    "migrate": "cd api && uv run alembic upgrade head",
+    "verify": "cd api && uv run python -m scripts.verify_neon"
+  },
+  "dependencies": {
+    "@neon/config": "^1.14.16",
+    "@neon/env": "^2.1.19"
+  }
+}

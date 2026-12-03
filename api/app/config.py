@@ -1,0 +1,46 @@
+"""Server settings. Every secret lives here, never in the app.
+
+`neon deploy` writes the Neon variables to the repo root's `.env.local` (or `.env`);
+on Render the same names are set as environment variables.
+"""
+
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=(ROOT / ".env", ROOT / ".env.local", ROOT / "api" / ".env"),
+        extra="ignore",
+    )
+
+    # Postgres: pooled for the app, direct for Alembic migrations.
+    database_url: str
+    database_url_unpooled: str | None = None
+
+    # Neon Object Storage (S3-compatible).
+    aws_access_key_id: str | None = None
+    aws_secret_access_key: str | None = None
+    aws_endpoint_url_s3: str | None = None
+    aws_region: str = "us-east-2"
+    neon_storage_bucket: str = "uploads"
+
+    # Neon AI Gateway (OpenAI-compatible chat completions at <base>/v1).
+    neon_ai_gateway_token: str | None = None
+    neon_ai_gateway_base_url: str | None = None
+    ai_model: str = "gpt-5-mini"
+
+    # "production" hides the /checks endpoints used to prove each service works.
+    app_env: str = "development"
+
+    # Comma-separated origins allowed to call the API from a browser.
+    cors_origins: str = "http://localhost:8081,http://localhost:19006"
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
