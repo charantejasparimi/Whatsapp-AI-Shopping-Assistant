@@ -3,13 +3,12 @@ import { ActivityIndicator, Pressable, ScrollView, StyleSheet, TextInput, View }
 import { useTranslation } from 'react-i18next';
 
 import { translate } from '@/lib/ai';
-import { colourName, SIZE_PRESETS, stockOptionName, useBrands, usePalette, useStockOptions, type ModelFields, type NewColour } from '@/lib/stock';
+import { SIZE_PRESETS, stockOptionName, useBrands, useStockOptions, type ModelFields, type NewColour } from '@/lib/stock';
 import { colors, fontFamily } from '@/theme';
 
 import { CatalogSelect } from './catalog-select';
 import { Field } from './field';
 import { CloseIcon, PlusIcon } from './icons-extra';
-import { PalettePicker } from './palette-picker';
 import { Txt } from './txt';
 
 export type FormValues = {
@@ -145,8 +144,10 @@ export function ModelFieldsForm({
         </Pressable> : null}
       </View>
       <View style={styles.pair}>
-        <Field label={t('catalog.brandOptional')} value={values.brand} onChangeText={set('brand')} autoCapitalize="characters" error={errors.brand} maxLength={80} check={checks.has('brand')} />
-        <View style={{ width: 130 }}>
+        <View style={styles.grow}>
+          <Field label={t('catalog.brandOptional')} value={values.brand} onChangeText={set('brand')} autoCapitalize="characters" error={errors.brand} maxLength={80} check={checks.has('brand')} />
+        </View>
+        <View style={styles.side}>
           <Field label={t('catalog.codeOptional')} value={values.code} onChangeText={set('code')} autoCapitalize="characters" maxLength={40} check={checks.has('code')} />
         </View>
       </View>
@@ -205,7 +206,7 @@ export function ModelFieldsForm({
           check={checks.has('fabric')} createKind="fabric"
           onSelect={(option) => { setCustomFabric(false); set('fabric')(option?.name_en ?? ''); }}
           onOther={() => { setCustomFabric(true); set('fabric')(''); }} />
-        <View style={{ width: 130 }}>
+        <View style={styles.side}>
           <Field
             label={t('stock.form.price')}
             value={values.price}
@@ -236,70 +237,8 @@ export function ModelFieldsForm({
   );
 }
 
-// Colours with their sizes and starting quantities, for a new model.
-export function ColoursForm({ value, onChange }: { value: NewColour[]; onChange: (v: NewColour[]) => void }) {
-  const { t, i18n } = useTranslation();
-  const { data: palette = [] } = usePalette();
-  const [picking, setPicking] = useState(false);
-  const byKey = new Map(palette.map((p) => [p.key, p]));
-
-  const update = (i: number, c: NewColour) => onChange(value.map((x, j) => (j === i ? c : x)));
-
-  return (
-    <View style={{ gap: 10 }}>
-      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', gap: 8 }}>
-        <Txt weight={700} style={{ fontSize: 16 }} accessibilityRole="header">
-          {t('stock.form.colours')}
-        </Txt>
-        <Txt style={styles.hint}>{t('stock.form.photosLater')}</Txt>
-      </View>
-
-      {value.map((c, i) => {
-        const p = byKey.get(c.key);
-        const name = p ? colourName(p, i18n.language) : c.key;
-        return (
-          <View key={c.key} style={styles.colourCard}>
-            <View style={styles.colourHead}>
-              <View style={[styles.swatch, { backgroundColor: p?.hex ?? '#999' }]} />
-              <Txt weight={700} style={{ flex: 1, fontSize: 15 }}>
-                {name}
-              </Txt>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={t('stock.form.removeColour', { colour: name })}
-                onPress={() => onChange(value.filter((_, j) => j !== i))}
-                style={styles.iconBtn}>
-                <CloseIcon />
-              </Pressable>
-            </View>
-            <SizesEditor colour={c} onChange={(next) => update(i, next)} />
-          </View>
-        );
-      })}
-
-      <Pressable accessibilityRole="button" onPress={() => setPicking(true)} style={styles.addColour}>
-        <PlusIcon size={18} color={colors.stock} />
-        <Txt weight={700} style={{ color: colors.stock, fontSize: 15 }}>
-          {t('stock.addColour')}
-        </Txt>
-      </Pressable>
-
-      <PalettePicker
-        visible={picking}
-        exclude={value.map((c) => c.key)}
-        onClose={() => setPicking(false)}
-        onPick={(p) => {
-          setPicking(false);
-          // A new colour starts with the same sizes as the previous one, at zero.
-          const sizes = (value.at(-1)?.sizes ?? []).map((s) => ({ label: s.label, qty: 0 }));
-          onChange([...value, { key: p.key, sizes }]);
-        }}
-      />
-    </View>
-  );
-}
-
-function SizesEditor({ colour, onChange }: { colour: NewColour; onChange: (c: NewColour) => void }) {
+// Sizes and starting quantities for one colour of a new model.
+export function SizesEditor({ colour, onChange }: { colour: NewColour; onChange: (c: NewColour) => void }) {
   const { t, i18n } = useTranslation();
   const [custom, setCustom] = useState('');
   const customRef = useRef<ComponentRef<typeof TextInput>>(null);
@@ -387,7 +326,9 @@ const styles = StyleSheet.create({
   audienceRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   audienceChip: { minHeight: 46, paddingHorizontal: 18, paddingVertical: 10, borderWidth: 1, borderColor: '#E8C3A8', borderRadius: 999, backgroundColor: '#fff', justifyContent: 'center' },
   audienceOn: { backgroundColor: colors.stock, borderColor: colors.stock },
-  pair: { flexDirection: 'row', gap: 12 },
+  pair: { flexDirection: 'row', gap: 12, width: '100%' },
+  grow: { flex: 1, minWidth: 0 },
+  side: { width: 120, flexShrink: 0 },
   translateRow: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: -4 },
   translate: {
     minHeight: 44,
@@ -402,9 +343,6 @@ const styles = StyleSheet.create({
   },
   hint: { fontSize: 12, color: colors.muted },
   suggest: { minHeight: 40, paddingHorizontal: 14, borderRadius: 999, backgroundColor: colors.chip, justifyContent: 'center' },
-  colourCard: { backgroundColor: '#fff', borderWidth: 1, borderColor: colors.line, borderRadius: 16, padding: 12, gap: 10 },
-  colourHead: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  swatch: { width: 20, height: 20, borderRadius: 999, borderWidth: 1, borderColor: 'rgba(0,0,0,0.2)' },
   iconBtn: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', marginRight: -8 },
   sizeGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   sizeCell: {
@@ -447,16 +385,5 @@ const styles = StyleSheet.create({
     fontSize: 15,
     backgroundColor: '#fff',
     color: colors.ink,
-  },
-  addColour: {
-    minHeight: 48,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderStyle: 'dashed',
-    borderColor: colors.muted,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
   },
 });

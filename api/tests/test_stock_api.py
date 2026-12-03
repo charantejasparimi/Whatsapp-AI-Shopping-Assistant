@@ -227,54 +227,68 @@ def test_upload_size_limits(client):
     assert client.post("/uploads/photo", json={"bytes": 1000, "thumb_bytes": 300_000}).status_code == 422
 
 
-def test_collage_four_crops_original_retry_and_quantities(client, monkeypatch):
-    from io import BytesIO
-    from types import SimpleNamespace
-    from unittest.mock import AsyncMock
-    import httpx
-    from PIL import Image
-    import app.collages as collages
+def _photo(up, colour_key=None):
+    return {"upload_id": up["upload_id"], "thumb_upload_id": up["thumb_upload_id"], "width": 1200, "height": 1600, "colour_key": colour_key}
 
-    m = new_model(client)
-    image = Image.new('RGB', (400, 400))
-    keys = ['red', 'blue', 'green', 'yellow']
-    boxes = []
-    for i, key in enumerate(keys):
-        x, y = i % 2 * 200, i // 2 * 200
-        image.paste(key, (x, y, x + 200, y + 200))
-        boxes.append({'x': x / 400, 'y': y / 400, 'width': 0.5, 'height': 0.5, 'colour': key})
-    buf = BytesIO()
-    image.save(buf, 'JPEG', quality=90)
-    photo = buf.getvalue()
-    up = _upload_photo(client, photo, photo)
-    # Deterministic provider response exercises the vision route without a paid AI call.
-    import json
-    completion = AsyncMock(return_value=SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps({'boxes': boxes})))]))
-    monkeypatch.setattr(collages, 'get_ai', lambda: SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=completion))))
-    suggested = client.post('/collages/suggest', json={'upload_id': up['upload_id']})
-    assert suggested.status_code == 200, suggested.text
-    assert suggested.json()['boxes'] == boxes
-    completion.side_effect = RuntimeError('provider unavailable')
-    assert client.post('/collages/suggest', json={'upload_id': up['upload_id']}).status_code == 503
 
-    body = {'upload_id': up['upload_id'], 'thumb_upload_id': up['thumb_upload_id'], 'boxes': boxes}
-    path = f"/collages/models/{m['id']}/split"
-    assert client.post(path, json=body | {'boxes': [boxes[0] | {'width': 2}]}).status_code == 422
-    r = client.post(path, json=body)
+def test_create_model_with_photos_grouped_by_colour(client):
+    # White 2 photos, green 1, and 1 with no colour, all in one request.
+    ups = [_upload_photo(client, secrets.token_bytes(800), secrets.token_bytes(100)) for _ in range(4)]
+    r = client.post(
+        "/stock/models",
+        json={
+            "brand": client.brand,
+            "title_en": "Hoodie",
+            "colours": [{"key": "white", "sizes": [{"label": "M", "qty": 3}]}],
+            "photos": [_photo(ups[0], "white"), _photo(ups[1], None), _photo(ups[2], "green"), _photo(ups[3], "white")],
+        },
+    )
     assert r.status_code == 201, r.text
-    result = r.json()
-    assert result['pieces'] == m['pieces']
-    for key in keys:
-        colour = next(c for c in result['colours'] if c['key'] == key)
-        assert len(colour['photos']) == 1
-        p = colour['photos'][0]
-        assert (p['width'], p['height'], p['source_collage_id']) == (200, 200, up['upload_id'])
-        with Image.open(BytesIO(httpx.get(p['url'], timeout=60).content)) as cropped:
-            expected = Image.new('RGB', (1, 1), key).getpixel((0, 0))
-            assert max(abs(a - b) for a, b in zip(cropped.getpixel((100, 100)), expected)) < 8
-    original = client.get(f"/collages/sources/{up['upload_id']}")
-    assert original.status_code == 200
-    assert httpx.get(original.json()['url'], timeout=60).content == photo
-    assert client.post(path, json=body).status_code == 404  # Already claimed: no duplicate photos.
-    again = client.get(f"/stock/models/{m['id']}").json()
-    assert sum(len(c['photos']) for c in again['colours']) == 4
+    m = r.json()
+    by_key = {c["key"]: c for c in m["colours"]}
+    assert [c["key"] for c in m["colours"]] == ["untagged", "white", "green"]  # "No colour" first
+    assert by_key["untagged"]["untagged"] is True and by_key["untagged"]["name_en"] == "No colour"
+    assert len(by_key["white"]["photos"]) == 2 and len(by_key["green"]["photos"]) == 1
+    assert by_key["green"]["sizes"] == [] and by_key["white"]["pieces"] == 3
+    assert all("source_collage_id" not in p for c in m["colours"] for p in c["photos"])
+
+
+def test_create_with_a_missing_upload_saves_nothing(client):
+    ok = _upload_photo(client, secrets.token_bytes(800), secrets.token_bytes(100))
+    missing = client.post("/uploads/photo", json={"bytes": 900, "thumb_bytes": 90}).json()  # never PUT
+    title = f"Rollback {secrets.token_hex(3)}"
+    r = client.post(
+        "/stock/models",
+        json={"brand": client.brand, "title_en": title, "photos": [_photo(ok, "red"), _photo(missing, "red")]},
+    )
+    assert r.status_code == 409
+    assert client.get("/stock/models", params={"q": title}).json() == []
+    # The good upload was not used up, so it can still be attached.
+    m = new_model(client, colours=[])
+    assert client.post(f"/stock/models/{m['id']}/photos", json={"photos": [_photo(ok)]}).status_code == 201
+    bad = client.post("/stock/models", json={"brand": client.brand, "title_en": "X", "photos": [_photo(ok, "rainbow")]})
+    assert bad.status_code == 422
+
+
+def test_add_photos_later_and_move_between_colours(client):
+    m = new_model(client, colours=[{"key": "red", "sizes": [{"label": "L", "qty": 2}]}])
+    up1, up2 = (_upload_photo(client, secrets.token_bytes(700), secrets.token_bytes(90)) for _ in range(2))
+    m = client.post(f"/stock/models/{m['id']}/photos", json={"photos": [_photo(up1), _photo(up2, "red")]}).json()
+    untagged = next(c for c in m["colours"] if c["key"] == "untagged")
+    pid = untagged["photos"][0]["id"]
+
+    # Tag the "No colour" photo as blue: blue is created and the empty "No colour" group goes away.
+    r = client.post(f"/stock/photos/{pid}/colour", json={"key": "blue"})
+    assert r.status_code == 200, r.text
+    m = r.json()
+    keys = [c["key"] for c in m["colours"]]
+    assert "untagged" not in keys and "blue" in keys
+    blue = next(c for c in m["colours"] if c["key"] == "blue")
+    assert [p["id"] for p in blue["photos"]] == [pid] and blue["sizes"] == []
+
+    # Move it onto red: it is appended after red's photo, stock is untouched.
+    m = client.post(f"/stock/photos/{pid}/colour", json={"key": "red"}).json()
+    red = next(c for c in m["colours"] if c["key"] == "red")
+    assert red["photos"][-1]["id"] == pid and len(red["photos"]) == 2 and red["pieces"] == 2
+    assert client.post(f"/stock/photos/{pid}/colour", json={"key": "rainbow"}).status_code == 422
+    assert client.post("/stock/photos/999999999/colour", json={"key": "red"}).status_code == 404

@@ -98,13 +98,15 @@ export default function ModelDetail() {
                 accessibilityState={{ selected: on }}
                 onPress={() => setPickedKey(c.key)}
                 style={[styles.colourChip, on ? styles.colourChipOn : null]}>
-                <View style={[styles.swatch, { backgroundColor: c.hex }]} />
-                <Txt weight={600} style={{ fontSize: 14 }}>
-                  {colourName(c, lang)}
-                </Txt>
-                <Txt weight={600} style={{ fontSize: 12, color: colors.muted }}>
-                  {c.pieces}
-                </Txt>
+                <View style={[styles.swatch, { backgroundColor: c.hex }, c.untagged && styles.noneSwatch]} />
+                <View>
+                  <Txt weight={600} style={{ fontSize: 14 }}>
+                    {colourName(c, lang)}
+                  </Txt>
+                  <Txt weight={600} style={{ fontSize: 11, color: colors.muted }}>
+                    {t('stock.photosCount', { count: c.photos.length })} · {t('stock.pcs', { count: c.pieces })}
+                  </Txt>
+                </View>
               </Pressable>
             );
           })}
@@ -116,9 +118,6 @@ export default function ModelDetail() {
           </Pressable>
         </ScrollView>
 
-        <Pressable accessibilityRole="link" onPress={() => router.push(`/stock/${id}/collage`)} style={styles.edit}>
-          <Txt weight={700} style={{ color: colors.stock }}>{t('collage.title')}</Txt>
-        </Pressable>
         {selected ? <ColourPhotos key={`photos-${selected.id}`} modelId={id} colour={selected} /> : null}
 
         {selected ? (
@@ -156,7 +155,7 @@ export default function ModelDetail() {
 
       <PalettePicker
         visible={picking}
-        exclude={m.colours.map((c) => c.key)}
+        exclude={m.colours.filter((c) => !c.untagged).map((c) => c.key)}
         onClose={() => setPicking(false)}
         onPick={(c) => {
           setPicking(false);
@@ -287,6 +286,7 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
   },
   colourChipOn: { backgroundColor: '#FBE9DB', borderWidth: 2, borderColor: colors.stock },
+  noneSwatch: { borderStyle: 'dashed', borderColor: colors.muted, borderWidth: 1.5 },
   swatch: { width: 18, height: 18, borderRadius: 999, borderWidth: 1, borderColor: 'rgba(0,0,0,0.25)' },
   addChip: {
     minHeight: 48,

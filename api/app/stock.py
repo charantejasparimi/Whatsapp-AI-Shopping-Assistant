@@ -21,7 +21,7 @@ from app.models import (
     StockOption,
 )
 from app.options import option_out, validate_model_options
-from app.palette import PALETTE, normalize_size, size_sort
+from app.palette import COLOUR_INFO, PALETTE, UNTAGGED, normalize_size, size_sort
 from app.uploads import claim, presign_get
 
 router = APIRouter(prefix="/stock", tags=["stock"])
@@ -55,7 +55,7 @@ class ColourIn(BaseModel):
     @field_validator("key")
     @classmethod
     def _key(cls, v: str) -> str:
-        if v not in PALETTE:
+        if v not in COLOUR_INFO:
             raise ValueError("Unknown colour")
         return v
 
@@ -94,6 +94,8 @@ class ModelCreate(ModelFields):
     brand: str | None = Field(default=None, max_length=80)
     raw_text: str | None = Field(default=None, max_length=4000)
     colours: list[ColourIn] = Field(default=[], max_length=40)
+    # Photos uploaded with /uploads/photo, in the order shown; colours they name are created.
+    photos: list["NewPhotoIn"] = Field(default=[], max_length=60)
 
     @field_validator("brand")
     @classmethod
@@ -132,6 +134,38 @@ class PhotoIn(BaseModel):
     height: int = Field(gt=0, le=10_000)
 
 
+class NewPhotoIn(PhotoIn):
+    """A photo for a model; no colour (null or "untagged") puts it in the "No colour" group."""
+
+    colour_key: str | None = None
+
+    @field_validator("colour_key")
+    @classmethod
+    def _colour(cls, v: str | None) -> str:
+        v = v or UNTAGGED
+        if v not in COLOUR_INFO:
+            raise ValueError("Unknown colour")
+        return v
+
+
+class PhotosIn(BaseModel):
+    photos: list[NewPhotoIn] = Field(min_length=1, max_length=60)
+
+
+class PhotoColourIn(BaseModel):
+    key: str
+
+    @field_validator("key")
+    @classmethod
+    def _key(cls, v: str) -> str:
+        if v not in COLOUR_INFO:
+            raise ValueError("Unknown colour")
+        return v
+
+
+ModelCreate.model_rebuild()
+
+
 class AdjustIn(BaseModel):
     colour_id: int
     size_label: str
@@ -146,7 +180,7 @@ class AdjustIn(BaseModel):
 
 
 def _colour_out(c: Colour, threshold: int) -> dict:
-    en, te, hex_ = PALETTE.get(c.key, (c.key, c.key, "#999999"))
+    en, te, hex_ = COLOUR_INFO.get(c.key, (c.key, c.key, "#999999"))
     sizes = [{"label": s.size_label, "qty": s.qty, "low": s.qty <= threshold} for s in c.sizes]
     photos = [_photo_out(p) for p in c.photos]
     return {
@@ -158,6 +192,7 @@ def _colour_out(c: Colour, threshold: int) -> dict:
         "sizes": sizes,
         "pieces": sum(s.qty for s in c.sizes),
         "photos": photos,
+        "untagged": c.key == UNTAGGED,
     }
 
 
@@ -167,7 +202,6 @@ def _photo_out(p: Photo) -> dict:
         "id": p.id,
         "url": presign_get(p.object_key),
         "thumb_url": presign_get(p.thumb_key),
-        "source_collage_id": p.source_collage_id,
         "width": p.width,
         "height": p.height,
     }
@@ -214,7 +248,8 @@ async def _brand(db: AsyncSession, name: str) -> Brand:
 
 
 def _add_colour(m: Model, c: ColourIn, sort: int) -> Colour:
-    colour = Colour(key=c.key, sort=sort)
+    # "No colour" always sorts first.
+    colour = Colour(key=c.key, sort=-1 if c.key == UNTAGGED else sort)
     colour.sizes = [ColourSize(size_label=s.label, sort=size_sort(s.label), qty=s.qty) for s in c.sizes]
     m.colours.append(colour)
     return colour
@@ -311,7 +346,7 @@ async def list_models(
 async def create_model(body: ModelCreate, db: Db):
     await validate_model_options(db, body.audience_id, body.category_id)
     brand = await _brand(db, body.brand) if body.brand else None
-    m = Model(brand_id=brand.id if brand else None, brand=brand, **body.model_dump(exclude={"brand", "colours"}))
+    m = Model(brand_id=brand.id if brand else None, brand=brand, **body.model_dump(exclude={"brand", "colours", "photos"}))
     m.colours = []
     for i, c in enumerate(body.colours):
         _add_colour(m, c, i)
@@ -323,8 +358,49 @@ async def create_model(body: ModelCreate, db: Db):
         raise _duplicate_code() from None
     for colour in m.colours:
         _log_initial(db, colour)
+    # Photos are attached in the same transaction: if one upload is missing, nothing is saved.
+    await _attach_photos(db, m, body.photos)
     await db.commit()
     return _model_out(await _load(db, m.id))
+
+
+async def _colour_for(db: AsyncSession, m: Model, key: str) -> Colour:
+    """The model's colour with this key, created (with no sizes) if it doesn't exist yet."""
+    for c in m.colours:
+        if c.key == key:
+            return c
+    colour = _add_colour(m, ColourIn(key=key), max((c.sort for c in m.colours), default=-1) + 1)
+    await db.flush()
+    return colour
+
+
+async def _next_sort(db: AsyncSession, colour_id: int) -> int:
+    top = (await db.execute(select(func.max(Photo.sort)).where(Photo.colour_id == colour_id))).scalar_one_or_none()
+    return -1 if top is None else top
+
+
+async def _attach_photos(db: AsyncSession, m: Model, photos: list[NewPhotoIn]) -> None:
+    sorts: dict[int, int] = {}
+    for p in photos:
+        colour = await _colour_for(db, m, p.colour_key or UNTAGGED)
+        if colour.id not in sorts:
+            sorts[colour.id] = await _next_sort(db, colour.id)
+        sorts[colour.id] += 1
+        main = await claim(db, p.upload_id)
+        thumb = await claim(db, p.thumb_upload_id)
+        db.add(
+            Photo(
+                colour_id=colour.id,
+                object_key=main.object_key,
+                thumb_key=thumb.object_key,
+                width=p.width,
+                height=p.height,
+                bytes=main.bytes,
+                sort=sorts[colour.id],
+            )
+        )
+    if photos:
+        m.updated_at = datetime.now(UTC)
 
 
 @router.get("/models/{model_id}")
@@ -472,3 +548,40 @@ async def remove_photo(photo_id: int, db: Db):
 @router.post("/photos/{photo_id}/restore")
 async def restore_photo(photo_id: int, db: Db):
     return await _set_photo_deleted(db, photo_id, False)
+
+
+@router.post("/models/{model_id}/photos", status_code=status.HTTP_201_CREATED)
+async def add_model_photos(model_id: int, body: PhotosIn, db: Db):
+    """Attach uploaded photos to a model, each to its colour ("No colour" if none is given)."""
+    m = await _load(db, model_id)
+    await _attach_photos(db, m, body.photos)
+    await db.commit()
+    return _model_out(await _load(db, model_id))
+
+
+@router.post("/photos/{photo_id}/colour")
+async def set_photo_colour(photo_id: int, body: PhotoColourIn, db: Db):
+    """Move a photo to another colour of its model (created if missing)."""
+    photo = await db.get(Photo, photo_id)
+    if photo is None or photo.deleted_at is not None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Photo not found")
+    old = await db.get(Colour, photo.colour_id)
+    m = await _load(db, old.model_id)
+    target = await _colour_for(db, m, body.key)
+    if target.id != old.id:
+        photo.colour_id = target.id
+        photo.sort = await _next_sort(db, target.id) + 1
+        await db.flush()
+        # An emptied "No colour" group with no stock is removed so it doesn't linger.
+        if old.key == UNTAGGED:
+            left = (
+                await db.execute(
+                    select(func.count()).select_from(Photo).where(Photo.colour_id == old.id, Photo.deleted_at.is_(None))
+                )
+            ).scalar_one()
+            if left == 0 and not any(s.qty for s in old.sizes):
+                await db.execute(text("UPDATE photos SET colour_id = :t WHERE colour_id = :o"), {"t": target.id, "o": old.id})
+                await db.delete(old)
+        m.updated_at = datetime.now(UTC)
+        await db.commit()
+    return _model_out(await _load(db, m.id))

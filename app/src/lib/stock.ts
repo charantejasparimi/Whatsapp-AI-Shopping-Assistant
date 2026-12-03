@@ -4,8 +4,9 @@ import { request } from './api';
 
 export type PaletteColour = { key: string; name_en: string; name_te: string; hex: string };
 export type Size = { label: string; qty: number; low: boolean };
-export type Photo = { source_collage_id: number | null; id: number; url: string; thumb_url: string; width: number; height: number };
-export type Colour = PaletteColour & { id: number; sizes: Size[]; pieces: number; photos: Photo[] };
+export type Photo = { id: number; url: string; thumb_url: string; width: number; height: number };
+// `untagged` is the "No colour" group: photos uploaded without choosing a colour.
+export type Colour = PaletteColour & { id: number; sizes: Size[]; pieces: number; photos: Photo[]; untagged: boolean };
 export type Brand = { id: number; name_en: string; name_te: string | null };
 export type StockOption = {
   id: number;
@@ -50,6 +51,11 @@ export type ModelFields = {
   low_stock_threshold: number;
 };
 export type NewColour = { key: string; sizes: { label: string; qty: number }[] };
+// An uploaded photo to attach. colour_key null = "No colour".
+export type NewPhoto = { upload_id: number; thumb_upload_id: number; width: number; height: number; colour_key: string | null };
+
+// The "No colour" group. Not in the palette; the server keeps such photos under this key.
+export const UNTAGGED: PaletteColour = { key: 'untagged', name_en: 'No colour', name_te: 'రంగు ఇవ్వలేదు', hex: '#D8D3C7' };
 
 export const SIZE_PRESETS = ['S', 'M', 'L', 'XL', '2XL', '3XL', '28', '30', '32', '34', '36'];
 
@@ -146,7 +152,7 @@ function settle(qc: QueryClient, m: StockModel) {
 export function useCreateModel() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (body: ModelFields & { colours: NewColour[]; raw_text?: string | null }) =>
+    mutationFn: (body: ModelFields & { colours: NewColour[]; photos: NewPhoto[] }) =>
       request<StockModel>('/stock/models', { method: 'POST', json: body }),
     onSuccess: (m) => settle(qc, m),
   });
@@ -182,6 +188,28 @@ export function useAddSize(modelId: number) {
   return useMutation({
     mutationFn: ({ colourId, label }: { colourId: number; label: string }) =>
       request<StockModel>(`/stock/colours/${colourId}/sizes`, { method: 'POST', json: { label, qty: 0 } }),
+    onSuccess: (m) => {
+      if (m.id === modelId) settle(qc, m);
+    },
+  });
+}
+
+// Add uploaded photos to an existing model, each to its colour (or "No colour").
+export function useAddModelPhotos(modelId: number) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (photos: NewPhoto[]) =>
+      request<StockModel>(`/stock/models/${modelId}/photos`, { method: 'POST', json: { photos } }),
+    onSuccess: (m) => settle(qc, m),
+  });
+}
+
+// Move one photo to another colour; the server creates the colour on the model if needed.
+export function useMovePhoto(modelId: number) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ photoId, key }: { photoId: number; key: string }) =>
+      request<StockModel>(`/stock/photos/${photoId}/colour`, { method: 'POST', json: { key } }),
     onSuccess: (m) => {
       if (m.id === modelId) settle(qc, m);
     },

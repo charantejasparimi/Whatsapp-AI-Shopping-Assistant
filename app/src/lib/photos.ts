@@ -1,9 +1,25 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
+import * as ImagePicker from 'expo-image-picker';
 import type { ImagePickerAsset } from 'expo-image-picker';
 
 import { ApiError, request } from './api';
 import type { StockModel } from './stock';
+
+// Open the camera (one photo) or the gallery (up to 20 at once). Returns [] if cancelled,
+// or 'denied' if the camera permission was refused.
+export async function pickImages(source: 'camera' | 'gallery'): Promise<ImagePickerAsset[] | 'denied'> {
+  if (source === 'camera') {
+    const perm = await ImagePicker.requestCameraPermissionsAsync();
+    if (!perm.granted) return 'denied';
+  }
+  const opts: ImagePicker.ImagePickerOptions = { mediaTypes: ['images'], quality: 1, exif: false };
+  const result =
+    source === 'camera'
+      ? await ImagePicker.launchCameraAsync(opts)
+      : await ImagePicker.launchImageLibraryAsync({ ...opts, allowsMultipleSelection: true, selectionLimit: 20 });
+  return result.canceled ? [] : result.assets;
+}
 
 // Photos are shrunk on the phone before upload: 1600 px on the long side as JPEG 0.75,
 // plus a 400 px thumbnail for lists. Most photos land well under 400 KB.
@@ -58,34 +74,9 @@ export async function uploadSource(asset: Pick<ImagePickerAsset, 'uri' | 'width'
   return { ...up, width: main.width, height: main.height };
 }
 
-export async function uploadPhoto(colourId: number, asset: Pick<ImagePickerAsset, 'uri' | 'width' | 'height'>) {
-  const up = await uploadSource(asset);
-  return request<StockModel>(`/stock/colours/${colourId}/photos`, {
-    method: 'POST',
-    json: { upload_id: up.upload_id, thumb_upload_id: up.thumb_upload_id, width: up.width, height: up.height },
-  });
-}
-
 function settle(qc: ReturnType<typeof useQueryClient>, m: StockModel) {
   qc.setQueryData(['stock', 'model', m.id], m);
   void qc.invalidateQueries({ queryKey: ['stock', 'list'] });
-}
-
-export function useUploadPhotos(modelId: number) {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationKey: ['stock', 'photos', modelId],
-    // One at a time keeps a slow phone network from timing out on several big uploads.
-    mutationFn: async ({ colourId, assets, onEach }: { colourId: number; assets: ImagePickerAsset[]; onEach?: (done: number) => void }) => {
-      let last: StockModel | null = null;
-      for (let i = 0; i < assets.length; i++) {
-        last = await uploadPhoto(colourId, assets[i]);
-        settle(qc, last);
-        onEach?.(i + 1);
-      }
-      return last;
-    },
-  });
 }
 
 export function useRemovePhoto(modelId: number) {

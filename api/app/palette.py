@@ -37,6 +37,14 @@ PALETTE: dict[str, tuple[str, str, str]] = {
     "cream": ("Cream", "క్రీమ్", "#F1E8D2"),
 }
 
+# Photos uploaded without choosing a colour go to this special colour of the model.
+# It is a valid key for a model's colours but is not offered in the palette.
+UNTAGGED = "untagged"
+UNTAGGED_INFO = ("No colour", "రంగు ఇవ్వలేదు", "#D8D3C7")
+
+# Every key a model's colour can have: the palette plus "untagged".
+COLOUR_INFO: dict[str, tuple[str, str, str]] = {UNTAGGED: UNTAGGED_INFO, **PALETTE}
+
 _LETTER_ORDER = ["XXS", "XS", "S", "M", "L", "XL", "2XL", "3XL", "4XL", "5XL", "6XL"]
 _X_RUN = re.compile(r"^(X{2,6})L$")
 

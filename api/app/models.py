@@ -172,6 +172,6 @@ class Photo(Base):
     height: Mapped[int] = mapped_column(Integer)
     bytes: Mapped[int] = mapped_column(Integer)
     sort: Mapped[int] = mapped_column(Integer, server_default="0")
-    source_collage_id: Mapped[int | None] = mapped_column(Integer)  # source Upload.id; retained when the collage is split
+    source_collage_id: Mapped[int | None] = mapped_column(Integer)  # unused since the collage split was removed
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

@@ -150,7 +150,7 @@ export default function StockList() {
 
       <Pressable
         accessibilityRole="button"
-        onPress={() => router.push('/stock/add')}
+        onPress={() => router.push('/stock/new')}
         style={({ pressed }) => [styles.fab, { bottom: 24 + insets.bottom }, pressed && { opacity: 0.9 }]}>
         <PlusIcon />
         <Txt weight={700} style={{ color: '#fff', fontSize: 16 }}>

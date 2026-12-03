@@ -30,7 +30,7 @@ class Settings(BaseSettings):
     neon_storage_bucket: str = "uploads"
 
     # Groq. Text: WhatsApp post parsing and English/Telugu translation.
-    # Vision: collage split. Speech: Telugu voice notes.
+    # Vision: reading photos. Speech: Telugu voice notes.
     groq_api_key: str | None = None
     ai_model: str = "openai/gpt-oss-120b"
     ai_vision_model: str = "qwen/qwen3.8-27b"
