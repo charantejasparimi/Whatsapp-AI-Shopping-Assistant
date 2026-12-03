@@ -32,6 +32,16 @@ FIXTURE = Path(__file__).parent / "fixtures" / "whatsapp_conversations.json"
 TELUGU = re.compile(r"[ఀ-౿]")
 
 
+@pytest.fixture(autouse=True)
+def no_shop_settings(monkeypatch):
+    """Tests never depend on the real SHOP_* settings."""
+    import app.whatsapp_dialogue as dialogue
+
+    monkeypatch.setattr(dialogue, "_shop_name", lambda: "")
+    monkeypatch.setattr(dialogue, "_shop_info", lambda topic, lang: None)
+    monkeypatch.setattr(dialogue, "_asks_for_number", lambda text: False)
+
+
 def inventory(**patches) -> list[dict]:
     """The fixture inventory (read at test time), each row given a synthetic photo key."""
     rows = copy.deepcopy(json.loads(FIXTURE.read_text())["inventory"])
@@ -185,12 +195,13 @@ def test_media_in_language_stage_keeps_the_stage():
     assert chat.state.language is None and chat.script.requests == []
 
 
-def test_language_reasks_once_then_defaults():
-    chat = Chat(script=Script(TurnAction(action="clarify"), TurnAction(action="clarify")))
+def test_language_reasks_twice_then_defaults():
+    chat = Chat(script=Script(*[TurnAction(action="clarify")] * 3))
     chat.say("Hi")
-    out = chat.say("asdf")
-    assert out.stage == "language" and out.reply == t("language_again", "en")
-    out = chat.say("qwer")
+    for text in ("asdf", "qwer"):
+        out = chat.say(text)
+        assert out.stage == "language" and out.reply == t("language_again", "en")
+    out = chat.say("zxcv")
     assert out.stage == "choice" and chat.state.language == "en"
 
 
@@ -450,7 +461,7 @@ def test_model_error_uses_selected_product_fallback():
 def test_model_error_without_selection_is_temporary_failure_not_no_match():
     start = DialogueState(language="en", filters=Filters(category="hoodie"), last_results=[1, 2])
     chat = Chat(stage="assistant", state=start, script=Script("provider"))
-    out = chat.say("blue one in XL maybe")
+    out = chat.say("maybe the other thing")
     assert out.reply == t("temporary_failure", "en") and out.provider_error == "provider"
     assert out.reply != t("no_match", "en", summary="hoodie")
     assert out.state.model_dump() == start.model_dump()
@@ -486,7 +497,7 @@ def test_interpret_request_is_built_from_state():
     chat = assistant(filters=Filters(category="hoodie"), last_results=[1, 2], selected=1,
                      pending=Pending(kind="relax", field="brand"))
     chat.script = Script(TurnAction(action="clarify"))
-    chat.say("hmm")
+    chat.say("maybe later")
     req = chat.script.requests[0]
     assert req.stage == "assistant" and req.language == "en" and req.filters == {"category": "hoodie"}
     assert [r["id"] for r in req.last_results] == [1, 2] and req.last_results[0]["label"].endswith("₹799")
@@ -563,8 +574,437 @@ def test_cheaper_keeps_filters_and_lowers_budget_without_the_model():
         raise AssertionError("model should not be called")
 
     out = asyncio.run(handle_turn(DialogueInput("cheaper?", "assistant", state), cat, no_model))
-    cheapest = min(p.price for p in first if p.price is not None)
-    assert out.state.filters.category == "shirt"
-    assert out.state.filters.budget == float(cheapest) - 1
-    assert out.resolved_by == "rule"
-    assert out.reply
+    # Nothing is cheaper than the only shirt: say so plainly, keep the request (item F).
+    assert out.state.filters == Filters(category="shirt") and out.shown_product_ids == []
+    assert out.resolved_by == "rule" and out.reply == t("cheapest_already", "en", kind="shirt")
+
+    state = DialogueState(language="en", filters=Filters(audience="Unisex"), last_results=[3])
+    out = asyncio.run(handle_turn(DialogueInput("cheaper?", "assistant", state), cat, no_model))
+    assert out.state.filters.budget == 649 and out.shown_product_ids == [7] and out.resolved_by == "rule"
+
+
+# ---------------------------------------------------------------- customer-testing fixes
+
+
+def test_pending_applies_only_to_the_next_message():
+    """Fix 1: an owner offer from two turns ago must not turn a later "ok" into a handover."""
+    chat = assistant(last_results=[5], selected=5)
+    chat.script = Script(details("fabric"), TurnAction(action="unrelated"))
+    chat.say("fabric?")
+    assert chat.state.pending.kind == "owner_offer"
+    chat.say("who won the match?")  # an unchanged-state reply still drops the old question
+    assert chat.state.pending is None
+    out = chat.say("ok")
+    assert not out.handover and out.stage == "assistant" and out.reply == t("ack", "en")
+
+
+def test_pending_cleared_on_greeting_and_language_switch():
+    chat = assistant(pending=Pending(kind="relax", field="brand"))
+    chat.say("hi")
+    assert chat.state.pending is None
+    chat = assistant(pending=Pending(kind="owner_offer"))
+    chat.say("Telugu lo cheppandi")
+    assert chat.state.pending is None and chat.state.language == "te"
+
+
+@pytest.mark.parametrize("text", ["ok", "okay", "k", "haa", "ha", "hmm", "sare", "ok anna", "👍", "ఓకే", "సరే",
+                                  "హా", "sorry"])
+def test_short_acknowledgements_are_acked_not_thanked(text):
+    """Fix 2."""
+    for lang, key in (("en", "ack"), ("tenglish", "ack"), ("te", "ack")):
+        chat = assistant(lang=lang, last_results=[2], selected=2)
+        out = chat.say(text)
+        assert out.reply == t(key, lang) and out.reply != t("thanks", lang)
+        assert out.resolved_by == "rule" and not out.handover
+    assert t("ack", "tenglish") == "Sare 👍 Inka emaina chupinchala?"
+
+
+def test_ack_with_pending_owner_offer_still_means_yes():
+    chat = assistant(last_results=[5], selected=5, pending=Pending(kind="owner_offer"))
+    out = chat.say("ok")
+    assert out.handover and out.stage == "human"
+
+
+@pytest.mark.parametrize("text", ["teesukuntanu", "idi kavali", "naaku idi kavali", "I'll take it",
+                                  "book cheyyandi", "order", "confirm", "తీసుకుంటాను", "ఇది కావాలి"])
+def test_purchase_intent_summarises_and_hands_over(text):
+    """Fix 3: one product in view with one size/colour -> summary from fresh facts + handover."""
+    chat = assistant(lang="tenglish", last_results=[2], selected=2, filters=Filters(category="shirt"))
+    out = chat.say(text)
+    assert out.handover and out.stage == "human" and out.shown_product_ids == [2]
+    assert "Classic Formal Shirt" in out.reply and "₹200" in out.reply and "size M" in out.reply
+    assert "owner ki" in out.reply and "reserve" not in out.reply.lower()
+
+
+def test_purchase_as_swipe_reply_to_a_photo():
+    chat = assistant(last_results=[2, 3], refs=[DeliveryRef(m="wamid.p3", p=[3], c="green")])
+    out = chat.say("ఇది కావాలి", reply_to_id="wamid.p3")
+    assert out.handover and out.shown_product_ids == [3] and "₹650" in out.reply
+
+
+def test_purchase_asks_missing_size_once_then_hands_over():
+    rows = inventory(p1={"sizes": {"XL": 3, "M": 2}})
+    chat = Chat(stage="assistant", catalogue=FixtureCatalogue(rows),
+                state=DialogueState(language="en", last_results=[1], selected=1))
+    out = chat.say("I'll take it")
+    assert not out.handover and "which size" in out.reply and "M, XL" in out.reply
+    assert chat.state.pending.kind == "owner_offer" and chat.state.pending.field == "size"
+    out = chat.say("XL")
+    assert out.handover and "size XL" in out.reply and "₹799" in out.reply and "Blue" in out.reply
+
+
+def test_purchase_without_a_price_says_owner_confirms():
+    chat = assistant(last_results=[5], selected=5)
+    out = chat.say("order")
+    assert out.handover and "owner confirms" in out.reply and "₹" not in out.reply
+
+
+@pytest.mark.parametrize("text", ["chupinchu", "anni chupinchu", "em undi", "em unnai", "shop lo em unnai",
+                                  "show", "show me", "what do you have", "ఏమేమి ఉన్నాయి", "అన్నీ చూపించు"])
+def test_browse_shows_stock_by_rule(text):
+    """Fix 4: no filters -> up to three in-stock items, no model call."""
+    chat = assistant()
+    out = chat.say(text)
+    assert out.resolved_by == "rule" and out.action == "search" and 1 <= len(out.shown_product_ids) <= 3
+    assert chat.script.requests == []
+
+
+@pytest.mark.parametrize("text", ["inka em unnai", "ఇంకా ఏమున్నాయి", "show more"])
+def test_browse_more_skips_shown_items_and_says_when_done(text):
+    chat = assistant(filters=Filters(audience="Unisex"), last_results=[7, 5, 3])
+    out = chat.say(text)
+    assert out.shown_product_ids == [] and "That's all we have" in out.reply
+    chat = assistant()
+    first = chat.say("anni chupinchu").shown_product_ids
+    more = chat.say(text).shown_product_ids
+    assert more and not set(more) & set(first)
+
+
+def test_repeated_request_searches_again_not_gibberish():
+    """Fix 5: the model saw nothing new (all keep) but the text restates the request."""
+    chat = assistant(filters=Filters(category="shirt", size="M", budget=300), last_results=[2], selected=2)
+    chat.script = Script(TurnAction(action="search"))
+    out = chat.say("bro shirt unda M size lo, 300 lopu")
+    assert out.action == "search" and out.shown_product_ids == [2]
+    chat.script = Script(TurnAction(action="search"))
+    out = chat.say("xjskdj qqq")
+    assert out.action == "clarify"
+
+
+def test_model_failure_does_not_answer_about_the_wrong_item():
+    """Fix 6: 'saree unda' while a shirt is selected is not about the shirt."""
+    chat = assistant(last_results=[2], selected=2)
+    chat.script = Script("timeout")
+    out = chat.say("saree unda")
+    assert out.shown_product_ids == [] and "Classic Formal Shirt" not in (out.reply or "")
+
+
+@pytest.mark.parametrize("text", ["తెలుగ్", "తెలుగులో", "నాకు షర్ట్ కావాలి"])
+def test_telugu_script_at_language_stage_means_telugu(text):
+    """Fix 7a."""
+    chat = Chat(stage="language", state=DialogueState(pending=Pending(kind="language")))
+    out = chat.say(text)
+    assert out.stage == "choice" and chat.state.language == "te" and chat.script.requests == []
+
+
+def test_model_language_without_a_language_word_is_not_a_choice():
+    """Fix 7b: 'shirt' is an enquiry, not a language."""
+    chat = Chat(stage="language", state=DialogueState(pending=Pending(kind="language")),
+                script=Script(TurnAction(action="language_choice", language="en")))
+    out = chat.say("shirt")
+    assert out.stage == "language" and chat.state.language is None
+    assert chat.state.pending_enquiry == "shirt" and out.reply == t("language_again", "en")
+
+
+def test_misspelt_language_words_are_accepted():
+    for text, lang in (("tellugu", "te"), ("inglish", "en"), ("tinglish", "tenglish")):
+        chat = Chat(stage="language", state=DialogueState(pending=Pending(kind="language")))
+        chat.say(text)
+        assert chat.state.language == lang, text
+
+
+def test_greetings_keep_asking_then_default_is_not_silently_english():
+    """Fix 7c: 'hi', emoji... keep asking; the 3rd unclear reply picks a default from the text."""
+    chat = Chat()
+    chat.say("hi")
+    for text in ("hi", "🙂"):
+        out = chat.say(text)
+        assert out.stage == "language" and "మీకు ఏ భాష కావాలి?" in out.reply
+    out = chat.say("🙂")
+    assert out.stage == "choice" and chat.state.language == "te"
+    chat = Chat(stage="language", state=DialogueState(pending=Pending(kind="language", asks=2)))
+    chat.say("hello")
+    assert chat.state.language == "en"
+
+
+def test_welcome_and_reask_include_telugu_line():
+    """Fix 7d."""
+    assert "మీకు ఏ భాష కావాలి?" in t("welcome_language", "en")
+    assert "మీకు ఏ భాష కావాలి?" in t("language_again", "en")
+
+
+def test_first_enquiry_survives_language_and_choice(monkeypatch):
+    """Fix 7e: the shopping message sent before onboarding is answered afterwards."""
+    chat = Chat(script=Script(search(category="shirt", size="M", budget=300)))
+    chat.say("bro shirt unda M size lo, 300 lopu")
+    chat.say("tenglish")
+    assert chat.stage == "choice" and chat.state.pending_enquiry
+    out = chat.say("1")
+    assert out.stage == "assistant" and out.shown_product_ids == [2]
+    assert chat.script.requests[-1].message == "bro shirt unda M size lo, 300 lopu"
+
+
+def test_first_enquiry_survives_when_choice_is_skipped_with_vague_text():
+    chat = Chat(script=Script(TurnAction(action="details"), search(category="shirt", size="M")))
+    chat.say("shirt M size kavali")
+    chat.say("telugu")
+    out = chat.say("haa cheppandi")  # the model calls it a detail question: run the saved enquiry
+    assert out.stage == "assistant" and out.shown_product_ids == [2]
+    assert chat.script.requests[-1].message == "shirt M size kavali"
+
+
+def test_service_new_kind_starts_fresh_and_tailoring_asks_measurements():
+    """Fix 8a/8b."""
+    chat = assistant()
+    chat.script = Script(
+        TurnAction(action="service_enquiry", service=ServiceFields(kind="tailoring", design="blouse", date="Friday")),
+        TurnAction(action="service_enquiry", service=ServiceFields(kind="printing")),
+    )
+    out = chat.say("blouse stitching kavali Friday ki")
+    assert out.reply.endswith(t("service_owner_confirms", "en"))
+    assert t("service_ask_measurements", "en") in out.reply and "How many" not in out.reply
+    out = chat.say("printing kuda")
+    assert chat.state.service == ServiceFields(kind="printing")
+    assert t("service_ask_design", "en") in out.reply
+
+
+@pytest.mark.parametrize("text", ["entha avtundi", "eppudu istaru", "ఎంత అవుతుంది"])
+def test_service_question_with_nothing_new_offers_owner(text):
+    """Fix 8c then 8d."""
+    state = DialogueState(language="te", service=ServiceFields(kind="tailoring", design="blouse"),
+                          pending=Pending(kind="service"))
+    chat = Chat(stage="assistant", state=state)
+    out = chat.say(text)
+    assert out.reply == t("service_no_new", "te") and chat.state.pending.kind == "owner_offer"
+    out = chat.say("ok")
+    assert out.handover and out.stage == "human" and "బ్లౌజ్" not in out.reply
+    assert "టైలరింగ్" in out.reply and "blouse" not in out.reply  # fix 8f: no English echo in Telugu
+
+
+def test_service_ok_at_the_end_confirms_and_hands_over():
+    state = DialogueState(language="en", pending=Pending(kind="service"),
+                          service=ServiceFields(kind="printing", design="logo", quantity=20, sizes="M", date="Sunday"))
+    out = Chat(stage="assistant", state=state).say("ok")
+    assert out.handover and out.reply.startswith("I've noted it: printing, design logo, 20 pieces")
+    assert "owner will reply here with the price and date" in out.reply
+
+
+@pytest.mark.parametrize("text,field,value", [("ఒకటి", "quantity", 1), ("1", "quantity", 1), ("20 pieces", "quantity", 20)])
+def test_service_short_number_fills_the_pending_field(text, field, value):
+    """Fix 8e."""
+    state = DialogueState(language="te", last_results=[1, 2], pending=Pending(kind="service"),
+                          service=ServiceFields(kind="printing", design="logo"))
+    chat = Chat(stage="assistant", state=state)
+    out = chat.say(text)
+    assert getattr(chat.state.service, field) == value and out.action == "service_enquiry"
+    assert t("service_ask_sizes", "te") in out.reply
+
+
+def test_tailoring_measurement_number_fills_measurements():
+    state = DialogueState(language="en", pending=Pending(kind="service"),
+                          service=ServiceFields(kind="tailoring", design="blouse"))
+    chat = Chat(stage="assistant", state=state)
+    out = chat.say("38")
+    assert chat.state.service.sizes == "38" and t("service_ask_date", "en") in out.reply
+
+
+@pytest.mark.parametrize("lang,text,want", [
+    ("tenglish", "M size unda", "M size ledu andi — Training Jersey S size matrame undi."),
+    ("en", "L size?", "Size L isn't in stock — only S for Training Jersey."),
+])
+def test_missing_size_is_answered_plainly(lang, text, want):
+    """Fix 9 (details path and refine path)."""
+    size = text.split()[0]
+    for action in (TurnAction(action="details", detail_topic="availability",
+                              filters=FilterPatch(size=TextPatch(op="set", value=size))), refine(size=size)):
+        chat = assistant(lang=lang, filters=Filters(category="t-shirt"), last_results=[7], selected=7)
+        chat.script = Script(action)
+        out = chat.say(text)
+        assert out.reply == want and out.shown_product_ids == [7]
+        assert chat.state.filters.size is None
+
+
+def test_missing_colour_is_answered_plainly():
+    chat = assistant(lang="tenglish", last_results=[2], selected=2)
+    chat.script = Script(refine(colour="black"))
+    out = chat.say("black undaa")
+    assert out.reply == "Black ledu andi — Classic Formal Shirt Wine matrame undi."
+
+
+def test_results_with_photos_do_not_offer_a_photo():
+    """Fix 10."""
+    chat = assistant(lang="tenglish")
+    chat.script = Script(search(category="raincoat"))
+    out = chat.say("raincoat")
+    assert out.images and "Photo kavala" not in out.reply and out.reply.endswith("Inka details kavala?")
+
+
+def test_tenglish_wording_is_plain():
+    """Fix 11."""
+    chat = assistant(lang="tenglish", last_results=[2], selected=2)
+    chat.script = Script(details("price"), details("colours"))
+    assert chat.say("rate entha").reply == "Classic Formal Shirt ₹200 andi."
+    assert chat.say("colours?").reply == "Classic Formal Shirt Wine colour lo undi."
+
+
+@pytest.mark.parametrize("text", ["ఇంకా తక్కువ ధర లో ఉందా", "inka takkuva lo unnaya", "తక్కువ రేట్ లో ఏదైనా చూపించు"])
+def test_cheaper_in_telugu_and_tenglish(text):
+    chat = assistant(lang="te", filters=Filters(audience="Unisex"), last_results=[3], selected=3)
+    out = chat.say(text)
+    assert out.resolved_by == "rule" and chat.state.filters.budget == 649 and out.shown_product_ids == [7]
+
+
+# ---------------------------------------------------------------- educated-English findings (A-I)
+
+
+def test_model_failure_keyword_search():
+    """A: the AI failed but the words name a type/size/budget -> a normal search."""
+    chat = assistant(last_results=[2], selected=2)
+    chat.script = Script("rate_limited")
+    out = chat.say("saree unda")
+    assert out.resolved_by == "fallback" and out.action in ("search", "refine")
+    assert chat.state.filters.category == "saree" and "Classic Formal Shirt" not in out.reply
+    chat = assistant()
+    chat.script = Script("timeout")
+    out = chat.say("men shirt M size 300 lopu")
+    assert out.shown_product_ids == [2] and chat.state.filters.budget == 300 and chat.state.filters.size == "M"
+    chat = assistant()
+    chat.script = Script("timeout")
+    assert chat.say("hmm maybe later then").reply == t("temporary_failure", "en")
+
+
+def test_named_product_beats_stale_selection():
+    """B: details/photo/discount about the product the text names, not state.selected."""
+    for text, action, want in (
+        ("photo of the formal shirt", details("photo"), 2),
+        ("Classic Formal Shirt available in L?", details("availability"), 2),
+        ("the Adidas hoodie price", details("price"), 1),
+    ):
+        chat = assistant(last_results=[1, 2], selected=1 if want == 2 else 2)
+        chat.script = Script(action)
+        out = chat.say(text)
+        assert out.shown_product_ids == [want], text
+    chat = assistant(last_results=[1, 2], selected=1)
+    chat.script = Script(TurnAction(action="policy", policy_topic="discount"))
+    out = chat.say("any discount on the formal shirt?")
+    assert out.reply == t("discount_unknown", "en", price="₹200") and out.shown_product_ids == [2]
+
+
+def test_named_product_found_in_catalogue_when_not_shown():
+    chat = assistant(last_results=[1], selected=1)
+    chat.script = Script(details("availability"))
+    out = chat.say("Classic Formal Shirt available in L?")
+    assert out.shown_product_ids == [2] and "L" in out.reply
+
+
+def test_fabric_word_does_not_pick_another_product():
+    chat = assistant(last_results=[1, 2], selected=2)
+    chat.script = Script(details("fabric"))
+    out = chat.say("is it cotton?")
+    assert out.shown_product_ids == [2]
+
+
+def test_comparison_of_two_products():
+    """C."""
+    chat = assistant(last_results=[7, 1])
+    out = chat.say("which is cheaper, the jersey or the hoodie?")
+    assert out.resolved_by == "rule" and sorted(out.shown_product_ids) == [1, 7]
+    assert "₹349" in out.reply and "₹799" in out.reply and "Training Jersey is cheaper" in out.reply
+    out = chat.say("compare the jersey and the hoodie fabric")
+    assert "Polyester" in out.reply and "Cotton" in out.reply
+
+
+def test_two_policy_topics_are_both_answered():
+    """D."""
+    chat = assistant()
+    chat.script = Script(TurnAction(action="policy", policy_topic="delivery"))
+    out = chat.say("Do you deliver to Vizag, and can I return it if it doesn't fit?")
+    assert "delivery and returns" in out.reply and out.reply.count("?") == 1
+    assert chat.state.pending.kind == "owner_offer"
+
+
+def test_policy_location_uses_shop_info(monkeypatch):
+    import app.whatsapp_dialogue as dialogue
+
+    monkeypatch.setattr(dialogue, "_shop_info", lambda topic, lang: "Shop address: Main Road." if topic == "location" else None)
+    chat = assistant()
+    chat.script = Script(TurnAction(action="policy", policy_topic="location"))
+    out = chat.say("where is your shop?")
+    assert out.reply == "Shop address: Main Road." and chat.state.pending is None
+    chat.script = Script(TurnAction(action="policy", policy_topic="hours"))
+    assert t("policy_unknown", "en", topic="opening hours") == chat.say("timings?").reply
+
+
+def test_phone_request_answers_when_configured_else_hands_over(monkeypatch):
+    import app.whatsapp_dialogue as dialogue
+
+    monkeypatch.setattr(dialogue, "_asks_for_number", lambda text: "number" in text)
+    monkeypatch.setattr(dialogue, "_shop_info", lambda topic, lang: "You can call the shop on 99999." if topic == "phone" else None)
+    chat = assistant(lang="tenglish", last_results=[2], selected=2)
+    out = chat.say("owner number ivvu bro")
+    assert out.reply == "You can call the shop on 99999." and out.stage == "assistant" and not out.handover
+    monkeypatch.setattr(dialogue, "_shop_info", lambda topic, lang: None)
+    out = chat.say("owner number ivvu bro")
+    assert out.handover and out.stage == "human"
+
+
+def test_service_kind_change_never_copies_old_fields_and_second_request_is_noted():
+    """E."""
+    chat = assistant(service=ServiceFields(kind="tailoring", design="blouse", sizes="38", date="Friday"),
+                     pending=Pending(kind="service"))
+    chat.script = Script(TurnAction(action="service_enquiry",
+                                    service=ServiceFields(kind="printing", sizes="38", date="Friday", quantity=2)))
+    out = chat.say("Also need printing of school name on 2 shirts")
+    assert chat.state.service == ServiceFields(kind="printing", quantity=2)
+    chat = assistant()
+    chat.script = Script(TurnAction(action="service_enquiry", service=ServiceFields(kind="tailoring", design="blouse")))
+    out = chat.say("Blouse stitching needed. Separately: print school name on 2 shirts")
+    assert t("service_also_noted", "en", kind="printing") in out.reply
+
+
+def test_cheaper_than_when_nothing_cheaper():
+    """F."""
+    chat = assistant(filters=Filters(category="shirt"), last_results=[2], selected=2)
+    chat.script = Script(refine(budget=199))
+    out = chat.say("Anything cheaper than ₹200 in a longer sentence, please friend?")
+    assert out.reply == "That's the lowest-priced shirt we have right now." and out.shown_product_ids == []
+    assert chat.state.filters.budget is None
+
+
+def test_size_given_by_customer_is_not_asked_again():
+    """G: the model dropped the size, but the customer said it."""
+    rows = inventory(p1={"sizes": {"XL": 3, "M": 2}})
+    chat = Chat(stage="assistant", catalogue=FixtureCatalogue(rows), state=DialogueState(language="en"),
+                script=Script(search(category="hoodie")))
+    out = chat.say("I need a hoodie in XL")
+    assert "Which size" not in out.reply
+
+
+def test_forwarded_price_claim_for_named_product():
+    """H: never 'only help with shop clothing'; the claim itself is not echoed (benchmark rule)."""
+    chat = assistant()
+    chat.script = Script(TurnAction(action="unrelated"))
+    out = chat.say("Adidas Cotton Hoodie only ₹299 today!!", is_forwarded=True)
+    assert out.reply == t("forwarded_price", "en", name="Adidas Cotton Hoodie", price="₹799")
+    assert "299" not in out.reply and chat.state.pending.kind == "owner_offer"
+
+
+def test_failure_reply_never_suggests_reply_owner():
+    """I."""
+    for lang in ("en", "te", "tenglish"):
+        assert "owner" not in t("temporary_failure", lang).lower() and "ఓనర్" not in t("temporary_failure", lang)
+    chat = assistant()
+    chat.script = Script("timeout")
+    chat.say("hmm maybe later then")
+    out = chat.say("ok")
+    assert not out.handover

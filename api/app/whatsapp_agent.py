@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select, text
 
 from app import whatsapp_dialogue as dialogue
+from app import whatsapp_notes as notes
 from app import whatsapp_rules as rules
 from app.config import get_settings
 from app.db import Db, get_sessionmaker
@@ -38,6 +39,7 @@ from app.whatsapp_types import (
     DialogueOutput,
     DialogueState,
     HistoryLine,
+    Language,
     Stage,
     load_state,
 )
@@ -315,6 +317,52 @@ def shown_colour(out: DialogueOutput) -> str | None:
     return None
 
 
+LANGUAGES: tuple[str, ...] = ("en", "te", "tenglish")
+
+
+def chat_language(out_language: str | None, text: str | None) -> Language:
+    """The chat language to keep across a handover: the dialogue's, else a guess from the text."""
+    if out_language in LANGUAGES:
+        return out_language  # type: ignore[return-value]
+    guess = getattr(dialogue, "_default_language", None)
+    try:
+        lang = guess(text) if guess else "en"
+    except Exception:  # noqa: BLE001
+        lang = "en"
+    return lang if lang in LANGUAGES else "en"
+
+
+def handover_context(lang: Language) -> dict:
+    """Context stored while the owner handles the chat. A version-1 shaped dict: load_state()
+    keeps only the language from it, so nothing else leaks into a later dialogue."""
+    return {"language": lang, "human_note_sent": False}
+
+
+def handover_reply(out: DialogueOutput, customer_text: str | None) -> str | None:
+    """The dialogue's handover text, plus the shop phone when the customer asked for a number."""
+    if not out.reply:
+        return out.reply
+    lang = chat_language(out.state.language, customer_text)
+    return notes.with_owner_phone(out.reply, customer_text, lang)
+
+
+def waiting_note_due(state: str, context: dict | None, messages: list[dict]) -> bool:
+    """In the human stage, after a bot handover, before the owner replied and before the one
+    waiting note was sent. An owner message anywhere after the last bot message stops it."""
+    ctx = context if isinstance(context, dict) else {}
+    if state != "human" or ctx.get("human_note_sent") is not False:
+        return False
+    last_out = max((i for i, m in enumerate(messages) if m.get("direction") == "out"), default=-1)
+    return not any(m.get("direction") == "owner" for m in messages[last_out + 1 :])
+
+
+def waiting_note(context: dict | None) -> tuple[str, dict]:
+    """The note text and the context to store once it is sent."""
+    ctx = context if isinstance(context, dict) else {}
+    lang = chat_language(ctx.get("language"), None)
+    return notes.owner_waiting_note(lang), {"language": lang, "human_note_sent": True}
+
+
 def presigned_images(out: DialogueOutput) -> list[dict]:
     """Up to 3 photos; a photo whose URL cannot be signed is dropped, the text still goes."""
     from app.uploads import presign_get
@@ -431,8 +479,29 @@ async def event(body: Event, db: Db):
         session.context = {}
     session.last_customer_at = now
     if session.state == "human":
+        if not waiting_note_due(session.state, session.context, session.messages):
+            await db.commit()
+            return {}
+        # One short note so the customer knows the shop saw the message, then silence.
+        reply, session.context = waiting_note(session.context)
+        token = uuid4().hex
+        append_message(
+            session,
+            {
+                "id": token,
+                "direction": "out",
+                "text": reply,
+                "created_at": datetime.now(UTC).isoformat(),
+                "source": "live",
+                "delivery": "pending",
+                "revision": session.revision,
+                "self_chat": body.self_chat,
+                "product_ids": [],
+                "colour_key": None,
+            },
+        )
         await db.commit()
-        return {}
+        return {"reply": reply, "reply_token": token, "images": []}
     revision = session.revision
     inp = DialogueInput(
         text=body.text,
@@ -468,16 +537,17 @@ async def event(body: Event, db: Db):
         or (body.self_chat and not config.self_chat)
     ):
         return {}
-    if out.handover or out.stage == "human":
+    handover = out.handover or out.stage == "human"
+    if handover:
         session.state = "human"
-        session.context = {}
+        session.context = handover_context(chat_language(out.state.language, body.text))
     else:
         session.state = out.stage
         session.context = out.state.model_dump(mode="json")
     if not out.reply:
         await db.commit()
         return {}
-    reply = out.reply[:4000]
+    reply = (handover_reply(out, body.text) if handover else out.reply)[:4000]
     shown = out.shown_product_ids[:3]
     colour = shown_colour(out)
     images = presigned_images(out)
@@ -695,11 +765,25 @@ async def simulate(body: SimulateIn, response: Response):
     state = load_state(body.state)  # a forged state is merely bounded
     messages = list(body.messages)
     if stage == "human":
-        # The owner is handling the chat: the assistant stays silent.
+        # The owner is handling the chat (the simulator has no owner messages): one waiting
+        # note after the handover, then silence.
+        raw = body.state if isinstance(body.state, dict) else {}
+        kept: dict = {}
+        if raw.get("language") in LANGUAGES:
+            kept["language"] = raw["language"]
+        if isinstance(raw.get("human_note_sent"), bool):
+            kept["human_note_sent"] = raw["human_note_sent"]
+        messages.append(incoming)
+        dumped = [m.model_dump() for m in messages]
+        if waiting_note_due("human", kept, dumped):
+            reply, kept = waiting_note(kept)
+            messages.append(
+                SimMessage(id=sim_id(), direction="out", text=reply, created_at=datetime.now(UTC).isoformat())
+            )
         return {
             "stage": "human",
-            "state": {},
-            "messages": [m.model_dump() for m in (messages + [incoming])[-10:]],
+            "state": kept,
+            "messages": [m.model_dump() for m in messages[-10:]],
             "action": "owner_choice",
             "resolved_by": "rule",
             "provider_error": None,
@@ -730,13 +814,15 @@ async def simulate(body: SimulateIn, response: Response):
     colour = shown_colour(out)
     text_id = None
     references: list[dict] = []
-    if out.reply:
+    handover = out.handover or out.stage == "human"
+    reply = handover_reply(out, body.text) if handover else out.reply
+    if reply:
         text_id = sim_id()
         messages.append(
             SimMessage(
                 id=text_id,
                 direction="out",
-                text=out.reply[:4000],
+                text=reply[:4000],
                 created_at=datetime.now(UTC).isoformat(),
                 product_ids=shown,
             )
@@ -766,7 +852,6 @@ async def simulate(body: SimulateIn, response: Response):
                     "colour_key": image.colour_key,
                 }
             )
-    handover = out.handover or out.stage == "human"
     next_state: DialogueState | None = None if handover else out.state
     if next_state is not None and out.reply and out.stage == "assistant":
         next_state = dialogue.record_delivery(
@@ -779,7 +864,11 @@ async def simulate(body: SimulateIn, response: Response):
         )
     return {
         "stage": "human" if handover else out.stage,
-        "state": next_state.model_dump(mode="json") if next_state is not None else {},
+        "state": (
+            next_state.model_dump(mode="json")
+            if next_state is not None
+            else handover_context(chat_language(out.state.language, body.text))
+        ),
         "messages": [m.model_dump() for m in messages[-10:]],
         "action": out.action,
         "resolved_by": out.resolved_by,

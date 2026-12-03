@@ -200,8 +200,17 @@ def eligible(p: ProductFacts, f: Filters) -> bool:
     return bool(p.available(f.size, f.colour))
 
 
+def searchable(p: ProductFacts, f: Filters) -> bool:
+    """What search may show a customer: eligible, and not a placeholder record ("sdf", "item")."""
+    return not is_placeholder_title(p.title_en) and eligible(p, f)
+
+
 def _incomplete(p: ProductFacts, f: Filters) -> bool:
-    """Could match if a requested-but-unrecorded category/audience were filled in."""
+    """Could match if a requested-but-unrecorded category/audience were filled in.
+    Only counted when the customer named a brand and this item is that brand: without a brand,
+    every uncategorised item would "possibly match" every request (noise, not help)."""
+    if not f.brand or is_placeholder_title(p.title_en):
+        return False
     missing_cat = bool(f.category) and p.category is None
     missing_aud = bool(f.audience) and p.audience is None
     if not (missing_cat or missing_aud) or eligible(p, f):
@@ -284,7 +293,7 @@ class SqlCatalogue:
 
     async def search(self, f: Filters, limit: int = 3) -> list[ProductFacts]:
         candidates = await self._facts(build_search_query(f))
-        return [p for p in candidates if eligible(p, f)][:limit]
+        return [p for p in candidates if searchable(p, f)][:limit]
 
     async def get(self, ids: Sequence[int]) -> list[ProductFacts]:
         if not ids:
@@ -293,6 +302,8 @@ class SqlCatalogue:
         return [found[i] for i in ids if i in found]
 
     async def incomplete_matches(self, f: Filters) -> int:
+        if not f.brand:
+            return 0  # see _incomplete: only a named brand makes an uncategorised item relevant
         missing = []
         if f.category:
             missing.append(Model.category_id.is_(None))
@@ -331,12 +342,14 @@ class FixtureCatalogue:
         self._by_id = {p.id: p for p in self.products}
 
     async def search(self, f: Filters, limit: int = 3) -> list[ProductFacts]:
-        return [p for p in self.products if eligible(p, f)][:limit]
+        return [p for p in self.products if searchable(p, f)][:limit]
 
     async def get(self, ids: Sequence[int]) -> list[ProductFacts]:
         return [self._by_id[i] for i in ids if i in self._by_id]
 
     async def incomplete_matches(self, f: Filters) -> int:
+        if not f.brand:
+            return 0
         return sum(1 for p in self.products if _incomplete(p, f))
 
 
@@ -357,9 +370,24 @@ async def diagnose_no_match(cat: Catalogue, f: Filters) -> FilterField | None:
 _PLACEHOLDER = re.compile(r"^(item|product|new item|untitled|test|-+|\d+)$", re.IGNORECASE)
 
 
+# Keyboard mashes typed as a title ("sdf", "yiu", "asdf"): one short word, every letter from a
+# single keyboard row. Real short clothing words that happen to fit a row stay allowed.
+_KEYBOARD_ROWS = ("qwertyuiop", "asdfghjkl", "zxcvbnm")
+_REAL_SHORT_WORDS = {"top", "tops", "tie", "ties", "tote", "totes", "sash", "tee", "tees"}
+
+
+def _keyboard_mash(t: str) -> bool:
+    w = t.lower()
+    if not (3 <= len(w) <= 5 and w.isascii() and w.isalpha()):
+        return False
+    if w in _REAL_SHORT_WORDS or canonical_category(w) is not None:
+        return False
+    return any(set(w) <= set(row) for row in _KEYBOARD_ROWS)
+
+
 def is_placeholder_title(title: str | None) -> bool:
     t = _SPACE.sub(" ", (title or "").strip())
-    return len(t) < 3 or bool(_PLACEHOLDER.match(t))
+    return len(t) < 3 or bool(_PLACEHOLDER.match(t)) or _keyboard_mash(t)
 
 
 def missing_fields(p: ProductFacts) -> list[str]:

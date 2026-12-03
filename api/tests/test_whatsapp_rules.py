@@ -391,7 +391,9 @@ def test_rule_whole_message_clears_without_pending():
 def test_rule_owner_offer():
     s = DialogueState(pending=Pending(kind="owner_offer"))
     assert turn("yes please", state=s).action == "owner_choice"
-    assert turn("ok", state=DialogueState()) is None
+    assert turn("ok", state=s).action == "owner_choice"
+    # Without a pending question "ok" is only an acknowledgement (rendered as "ack"), never yes.
+    assert turn("ok", state=DialogueState()).action == "thanks"
     assert turn("no", state=s) is None
 
 
@@ -415,3 +417,41 @@ def test_rule_unknown_falls_through():
     assert turn("blue hoodie XL under 800") is None
     assert turn("asdfgh") is None
     assert turn("") is None
+
+
+# ---------------------------------------------------------------- customer-testing helpers
+
+
+def test_acknowledgement_purchase_browse_helpers():
+    from app.whatsapp_rules import (
+        browse_request,
+        colour_in,
+        is_acknowledgement,
+        is_purchase_intent,
+        mentions_language,
+        number_answer,
+        size_in,
+    )
+
+    for text in ("ok", "k", "haa", "hmm", "ok anna", "👍", "ఓకే", "సరే", "హా", "sorry"):
+        assert is_acknowledgement(text), text
+    assert not is_acknowledgement("ok blue shirt") and not is_acknowledgement("thanks")
+    for text in ("teesukuntanu", "idi kavali", "naaku idi kavali", "I'll take it", "book cheyyandi",
+                 "order", "confirm", "తీసుకుంటాను", "ఇది కావాలి"):
+        assert is_purchase_intent(text), text
+    for text in ("shirt kavali", "idi vaddu", "kavali", "blue hoodie"):
+        assert not is_purchase_intent(text), text
+    assert browse_request("anni chupinchu") == "all" and browse_request("what do you have") == "all"
+    assert browse_request("inka em unnai") == "more" and browse_request("ఇంకా ఏమున్నాయి") == "more"
+    assert browse_request("shirt chupinchu") is None and browse_request("undi") is None
+    assert size_in("M size unda") == "M" and size_in("L size?") == "L" and size_in("xxl") == "2XL"
+    assert size_in("i am fine") is None
+    assert colour_in("black undaa") == "black" and colour_in("hello") is None
+    assert number_answer("ఒకటి") == 1 and number_answer("20 pieces") == 20 and number_answer("1 or 2") is None
+    assert mentions_language("tellugu lo") and mentions_language("inglish") and not mentions_language("shirt")
+
+
+def test_owner_request_short_message_with_owner_word():
+    assert is_owner_request("owner number ivvu bro")
+    assert is_owner_request("anna owner tho matladali")
+    assert not is_owner_request("owner, what is the price of the hoodie")

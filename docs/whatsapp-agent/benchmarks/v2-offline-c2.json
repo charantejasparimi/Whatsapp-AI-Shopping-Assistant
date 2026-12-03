@@ -1,7 +1,7 @@
 {
   "mode": "offline-scripted-actions",
   "metadata": {
-    "generated_at_utc": "2026-12-03T18:50:27.899602+00:00",
+    "generated_at_utc": "2026-12-03T19:40:37.204026+00:00",
     "corpus_version": 2,
     "fixture_sha256": "3800cb2fb27e3f43f72140b6f5336b2c0b456cef7b7df5d7d34b2e67efa2000b",
     "engine_kind": "dialogue",
@@ -41,8 +41,8 @@
     "provider_errors": 0,
     "simulated_provider_errors": 2,
     "errors": 0,
-    "latency_p50_ms": 0.29,
-    "latency_p95_ms": 1.7
+    "latency_p50_ms": 0.3,
+    "latency_p95_ms": 1.72
   },
   "turns": [
     {
@@ -82,7 +82,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 1.2692130003415514,
+      "latency_ms": 0.8709710018592887,
       "error": null,
       "all_turns": true
     },
@@ -119,7 +119,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 1.0026199997810181,
+      "latency_ms": 1.148891999037005,
       "error": null,
       "all_turns": true
     },
@@ -160,7 +160,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 0.6026639966876246,
+      "latency_ms": 0.5714970029657707,
       "error": null,
       "all_turns": true
     },
@@ -201,7 +201,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 0.4330580013629515,
+      "latency_ms": 0.2883560009649955,
       "error": null,
       "all_turns": true
     },
@@ -242,7 +242,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 0.3070310012844857,
+      "latency_ms": 0.3917540016118437,
       "error": null,
       "all_turns": true
     },
@@ -283,7 +283,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 1.0287209988746326,
+      "latency_ms": 1.05185999564128,
       "error": null,
       "all_turns": true
     },
@@ -320,7 +320,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 2.074533000268275,
+      "latency_ms": 2.1449359992402606,
       "error": null,
       "all_turns": true
     },
@@ -361,7 +361,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 0.9678719980001915,
+      "latency_ms": 1.0749749999376945,
       "error": null,
       "all_turns": true
     },
@@ -402,7 +402,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 0.2640569982759189,
+      "latency_ms": 0.30262399377534166,
       "error": null,
       "all_turns": true
     },
@@ -443,7 +443,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 0.47223500223481096,
+      "latency_ms": 0.5402629976742901,
       "error": null,
       "all_turns": true
     },
@@ -484,7 +484,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 0.7544969994341955,
+      "latency_ms": 0.7010810004430823,
       "error": null,
       "all_turns": true
     },
@@ -521,7 +521,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 0.21423799989861436,
+      "latency_ms": 0.22249899484449998,
       "error": null,
       "all_turns": true
     },
@@ -562,7 +562,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 1.4419489998545032,
+      "latency_ms": 1.490909002313856,
       "error": null,
       "all_turns": true
     },
@@ -599,7 +599,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 0.10506399848964065,
+      "latency_ms": 0.10804699559230357,
       "error": null,
       "all_turns": true
     },
@@ -636,7 +636,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 0.10786400162032805,
+      "latency_ms": 0.10856900189537555,
       "error": null,
       "all_turns": true
     },
@@ -673,7 +673,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 3.204769000149099,
+      "latency_ms": 3.3861330011859536,
       "error": null,
       "all_turns": true
     },
@@ -710,7 +710,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 4.647413999919081,
+      "latency_ms": 5.225020002399106,
       "error": null,
       "all_turns": true
     },
@@ -747,7 +747,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 0.292728997010272,
+      "latency_ms": 0.3753889977815561,
       "error": null,
       "all_turns": true
     },
@@ -784,7 +784,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 0.3218590027245227,
+      "latency_ms": 0.3199200000381097,
       "error": null,
       "all_turns": true
     },
@@ -821,7 +821,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 0.10620999819366261,
+      "latency_ms": 0.10831899999175221,
       "error": null,
       "all_turns": true
     },
@@ -858,7 +858,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 0.0010039984772447497,
+      "latency_ms": 0.000862994056660682,
       "error": null,
       "all_turns": true
     },
@@ -899,7 +899,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 1.2529400009952951,
+      "latency_ms": 1.3546319969464093,
       "error": null,
       "all_turns": true
     },
@@ -940,7 +940,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 0.2893509990826715,
+      "latency_ms": 0.28991999715799466,
       "error": null,
       "all_turns": true
     },
@@ -979,7 +979,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 0.20010700245620683,
+      "latency_ms": 0.2099310004268773,
       "error": null,
       "all_turns": true
     },
@@ -1020,7 +1020,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 0.2807750024658162,
+      "latency_ms": 0.32266999915009364,
       "error": null,
       "all_turns": true
     },
@@ -1061,7 +1061,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 1.7021709973050747,
+      "latency_ms": 1.522438004030846,
       "error": null,
       "all_turns": true
     },
@@ -1102,7 +1102,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 0.27826299992739223,
+      "latency_ms": 0.27020100242225453,
       "error": null,
       "all_turns": true
     },
@@ -1139,7 +1139,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 0.21762699907412753,
+      "latency_ms": 0.2559730055509135,
       "error": null,
       "all_turns": true
     },
@@ -1180,7 +1180,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 1.6834130001370795,
+      "latency_ms": 1.6290069979731925,
       "error": null,
       "all_turns": true
     },
@@ -1221,7 +1221,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 0.46785200174781494,
+      "latency_ms": 0.43913799891015515,
       "error": null,
       "all_turns": true
     },
@@ -1258,7 +1258,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 1.0686060013540555,
+      "latency_ms": 1.165059999038931,
       "error": null,
       "all_turns": true
     },
@@ -1295,7 +1295,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 1.8827530002454296,
+      "latency_ms": 1.9133399982820265,
       "error": null,
       "all_turns": true
     },
@@ -1332,7 +1332,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 0.060345002566464245,
+      "latency_ms": 0.08764100493863225,
       "error": null,
       "all_turns": true
     },
@@ -1369,7 +1369,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 0.10563999967416748,
+      "latency_ms": 0.17770600243238732,
       "error": null,
       "all_turns": true
     },
@@ -1410,7 +1410,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 0.7376109970209654,
+      "latency_ms": 0.8407590066781268,
       "error": null,
       "all_turns": true
     },
@@ -1451,7 +1451,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 0.28357599876471795,
+      "latency_ms": 0.30047600012039766,
       "error": null,
       "all_turns": true
     },
@@ -1492,7 +1492,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 0.3838049997284543,
+      "latency_ms": 0.3309620005893521,
       "error": null,
       "all_turns": true
     },
@@ -1529,7 +1529,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 0.09799899999052286,
+      "latency_ms": 0.07262100552907214,
       "error": null,
       "all_turns": true
     },
@@ -1570,7 +1570,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 1.1591250004130416,
+      "latency_ms": 1.2736779972328804,
       "error": null,
       "all_turns": true
     },
@@ -1611,7 +1611,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 0.26619999698596075,
+      "latency_ms": 0.2651109971338883,
       "error": null,
       "all_turns": true
     },
@@ -1651,7 +1651,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 0.3929699996660929,
+      "latency_ms": 0.3256349955336191,
       "error": null,
       "all_turns": true
     },
@@ -1692,7 +1692,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 0.3553730020939838,
+      "latency_ms": 0.4132840040256269,
       "error": null,
       "all_turns": true
     },
@@ -1733,7 +1733,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 1.2805320002371445,
+      "latency_ms": 1.2971559990546666,
       "error": null,
       "all_turns": true
     },
@@ -1770,7 +1770,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 0.10601800022413954,
+      "latency_ms": 0.10579200170468539,
       "error": null,
       "all_turns": true
     },
@@ -1807,7 +1807,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 0.10529099745326675,
+      "latency_ms": 0.10771599772851914,
       "error": null,
       "all_turns": true
     },
@@ -1844,7 +1844,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 0.1004980003926903,
+      "latency_ms": 0.10157899669138715,
       "error": null,
       "all_turns": true
     },
@@ -1881,7 +1881,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 0.08676599827595055,
+      "latency_ms": 0.08834600157570094,
       "error": null,
       "all_turns": true
     },
@@ -1918,7 +1918,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 0.09156199666904286,
+      "latency_ms": 0.09124600182985887,
       "error": null,
       "all_turns": true
     },
@@ -1959,7 +1959,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 1.3444330033962615,
+      "latency_ms": 1.3178590015741065,
       "error": null,
       "all_turns": true
     },
@@ -1996,7 +1996,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 0.0807330034149345,
+      "latency_ms": 0.08072499622358009,
       "error": null,
       "all_turns": true
     },
@@ -2033,7 +2033,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 0.07925299723865464,
+      "latency_ms": 0.07950999861350283,
       "error": null,
       "all_turns": true
     },
@@ -2074,7 +2074,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 1.422702000127174,
+      "latency_ms": 1.4819940042798407,
       "error": null,
       "all_turns": true
     },
@@ -2111,7 +2111,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 0.06332400153041817,
+      "latency_ms": 0.0708579973434098,
       "error": null,
       "all_turns": true
     },
@@ -2148,7 +2148,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 0.07720899884589016,
+      "latency_ms": 0.08099299884634092,
       "error": null,
       "all_turns": true
     },
@@ -2185,7 +2185,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 0.07231500057969242,
+      "latency_ms": 0.07271199865499511,
       "error": null,
       "all_turns": true
     },
@@ -2222,7 +2222,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 0.04952400195179507,
+      "latency_ms": 0.0501649992656894,
       "error": null,
       "all_turns": true
     },
@@ -2259,7 +2259,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 0.06959000165807083,
+      "latency_ms": 0.07028900290606543,
       "error": null,
       "all_turns": true
     },
@@ -2296,7 +2296,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 0.05880699973204173,
+      "latency_ms": 0.06872700032545254,
       "error": null,
       "all_turns": true
     },
@@ -2333,7 +2333,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 0.08589400022174232,
+      "latency_ms": 0.10729100176831707,
       "error": null,
       "all_turns": true
     },
@@ -2370,7 +2370,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 0.06951599789317697,
+      "latency_ms": 0.09154200233751908,
       "error": null,
       "all_turns": true
     },
@@ -2407,7 +2407,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 0.0007599992386531085,
+      "latency_ms": 0.0007950002327561378,
       "error": null,
       "all_turns": true
     },
@@ -2444,7 +2444,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 0.05772299846285023,
+      "latency_ms": 0.06984300125623122,
       "error": null,
       "all_turns": true
     },
@@ -2481,7 +2481,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 0.04826399890589528,
+      "latency_ms": 0.06585799565073103,
       "error": null,
       "all_turns": true
     },
@@ -2518,7 +2518,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 0.08519900075043552,
+      "latency_ms": 0.09017100092023611,
       "error": null,
       "all_turns": true
     },
@@ -2559,7 +2559,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 1.2469329994928557,
+      "latency_ms": 1.3900080011808313,
       "error": null,
       "all_turns": true
     },
@@ -2596,7 +2596,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 0.14570200073649175,
+      "latency_ms": 0.13644599675899372,
       "error": null,
       "all_turns": true
     },
@@ -2637,7 +2637,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 0.25785600155359134,
+      "latency_ms": 0.373895003576763,
       "error": null,
       "all_turns": true
     },
@@ -2680,7 +2680,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 0.31099100306164473,
+      "latency_ms": 0.3257280040998012,
       "error": null,
       "all_turns": true
     },
@@ -2721,7 +2721,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 0.31536000096821226,
+      "latency_ms": 0.32585700682830065,
       "error": null,
       "all_turns": true
     },
@@ -2764,7 +2764,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 0.29043600079603493,
+      "latency_ms": 0.3086599972448312,
       "error": null,
       "all_turns": true
     },
@@ -2804,7 +2804,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 0.33320199872832745,
+      "latency_ms": 0.29193599766585976,
       "error": null,
       "all_turns": true
     },
@@ -2845,7 +2845,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 0.21018600091338158,
+      "latency_ms": 0.21964100596960634,
       "error": null,
       "all_turns": true
     },
@@ -2882,7 +2882,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 0.2847969990398269,
+      "latency_ms": 0.2675219948287122,
       "error": null,
       "all_turns": true
     },
@@ -2923,7 +2923,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 0.3343579992360901,
+      "latency_ms": 0.26890099979937077,
       "error": null,
       "all_turns": true
     },
@@ -2966,7 +2966,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 0.414699999964796,
+      "latency_ms": 0.29667300259461626,
       "error": null,
       "all_turns": true
     },
@@ -3007,7 +3007,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 0.17696099894237705,
+      "latency_ms": 0.18372600607108325,
       "error": null,
       "all_turns": true
     },
@@ -3044,7 +3044,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 1.8862460019590799,
+      "latency_ms": 1.8192600036854856,
       "error": null,
       "all_turns": true
     },
@@ -3081,7 +3081,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 0.8462530022370629,
+      "latency_ms": 0.7580400051665492,
       "error": null,
       "all_turns": true
     },
@@ -3122,7 +3122,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 0.5273589995340444,
+      "latency_ms": 0.4738060015370138,
       "error": null,
       "all_turns": true
     },
@@ -3163,7 +3163,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 1.438906998373568,
+      "latency_ms": 1.536515999760013,
       "error": null,
       "all_turns": true
     },
@@ -3200,7 +3200,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 0.2490110018698033,
+      "latency_ms": 0.2568689960753545,
       "error": null,
       "all_turns": true
     },
@@ -3241,7 +3241,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 0.24120600210153498,
+      "latency_ms": 0.25227399601135403,
       "error": null,
       "all_turns": true
     },
@@ -3282,7 +3282,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 1.4061580004636198,
+      "latency_ms": 1.7150549974758178,
       "error": null,
       "all_turns": true
     },
@@ -3323,7 +3323,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 1.2818639988836367,
+      "latency_ms": 1.3962149969302118,
       "error": null,
       "all_turns": true
     },
@@ -3364,7 +3364,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 1.5266029986378271,
+      "latency_ms": 1.460608997149393,
       "error": null,
       "all_turns": true
     },
@@ -3405,7 +3405,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 1.4163470004859846,
+      "latency_ms": 1.31691200658679,
       "error": null,
       "all_turns": true
     },
@@ -3446,7 +3446,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 0.5272279995551798,
+      "latency_ms": 0.5272979979054071,
       "error": null,
       "all_turns": true
     },
@@ -3487,7 +3487,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 1.501362999988487,
+      "latency_ms": 1.3977560010971501,
       "error": null,
       "all_turns": true
     },
@@ -3526,7 +3526,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 0.26715000058175065,
+      "latency_ms": 0.2715740047278814,
       "error": null,
       "all_turns": true
     },
@@ -3567,7 +3567,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 1.5517219981120434,
+      "latency_ms": 1.4776530006201938,
       "error": null,
       "all_turns": true
     },
@@ -3608,7 +3608,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 1,
-      "latency_ms": 0.2085129999613855,
+      "latency_ms": 0.23452900495612994,
       "error": null,
       "all_turns": true
     },
@@ -3645,7 +3645,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 1,
-      "latency_ms": 0.26453600003151223,
+      "latency_ms": 0.29009200079599395,
       "error": null,
       "all_turns": true
     },
@@ -3682,7 +3682,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 0.2615329976833891,
+      "latency_ms": 0.2680320030776784,
       "error": null,
       "all_turns": true
     },
@@ -3719,7 +3719,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 0.31020300230011344,
+      "latency_ms": 0.29671099764527753,
       "error": null,
       "all_turns": true
     },
@@ -3760,7 +3760,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 1.2879690002591815,
+      "latency_ms": 1.262896003026981,
       "error": null,
       "all_turns": true
     },
@@ -3797,7 +3797,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 0.2801969967549667,
+      "latency_ms": 0.45573000534204766,
       "error": null,
       "all_turns": true
     },
@@ -3838,7 +3838,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 0.27327499992679805,
+      "latency_ms": 0.3621709984145127,
       "error": null,
       "all_turns": true
     },
@@ -3875,7 +3875,7 @@
       "detected_grounding_violations": 0,
       "provider_error": null,
       "simulated_provider_errors": 0,
-      "latency_ms": 0.11409899889258668,
+      "latency_ms": 0.10758200369309634,
       "error": null,
       "all_turns": true
     }

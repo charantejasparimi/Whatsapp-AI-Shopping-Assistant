@@ -250,3 +250,65 @@ def test_missing_fields():
     assert missing_fields(facts_from_fixture(INVENTORY[4])) == ["price", "photo", "fabric"]
     assert "sizes" in missing_fields(facts_from_fixture(INVENTORY[3]))
     assert "title" in missing_fields(facts(title_en="item"))
+
+
+# --- customer-testing fixes -----------------------------------------------------------------
+
+PLACEHOLDERS = [
+    {"id": 20, "title": "sdf", "brand": None, "category": "", "colour": "blue", "sizes": {"M": 2}, "price": 100},
+    {"id": 21, "title": "yiu", "brand": "Adidas", "category": "", "colour": "wine", "sizes": {"M": 1}, "price": 100},
+    {"id": 22, "title": "test", "brand": None, "category": "Shirts", "colour": "blue", "sizes": {"M": 1}, "price": 100},
+]
+
+
+@pytest.mark.parametrize("title", ["sdf", "yiu", "asdf", "qwer", "SDF", "zxcv"])
+def test_keyboard_mash_titles_are_placeholders(title):
+    assert is_placeholder_title(title)
+
+
+@pytest.mark.parametrize("title", ["Top", "Tie", "Tee", "Polo", "Sari", "Kurti", "Sash"])
+def test_short_real_titles_are_not_placeholders(title):
+    assert not is_placeholder_title(title)
+
+
+@pytest.mark.parametrize(
+    "f",
+    [Filters(category="saree"), Filters(category="jeans"), Filters(category="kurta"),
+     Filters(category="pants"), Filters(category="shirt", audience="Kids"), Filters(size="M", colour="wine")],
+)
+def test_no_incomplete_noise_without_a_brand(f):
+    cat = FixtureCatalogue(INVENTORY + PLACEHOLDERS)
+    assert run(cat.incomplete_matches(f)) == 0
+
+
+def test_incomplete_needs_matching_brand_and_real_title():
+    cat = FixtureCatalogue(INVENTORY + PLACEHOLDERS)
+    f = Filters(category="shirt", brand="Adidas", size="M", colour="wine")
+    assert run(cat.incomplete_matches(f)) == 1  # id 8 only; "yiu" (also Adidas, wine) is a placeholder
+    assert run(cat.incomplete_matches(f.model_copy(update={"brand": "Puma"}))) == 0
+
+
+def test_search_never_shows_placeholders_but_get_does():
+    cat = FixtureCatalogue(INVENTORY + PLACEHOLDERS)
+    assert not {20, 21, 22} & set(ids(run(cat.search(Filters(), limit=20))))
+    assert ids(run(cat.search(Filters(category="shirt"), limit=20))) == [2]
+    assert ids(run(cat.get([20, 22]))) == [20, 22]
+
+
+def test_sql_search_drops_placeholders(monkeypatch):
+    from app.whatsapp_catalogue import SqlCatalogue
+
+    rows = [facts_from_fixture(r) for r in PLACEHOLDERS] + [facts_from_fixture(INVENTORY[1])]
+
+    async def fake_facts(self, query):
+        return rows
+
+    monkeypatch.setattr(SqlCatalogue, "_facts", fake_facts)
+    sql = SqlCatalogue(None)
+    assert ids(run(sql.search(Filters(), limit=10))) == [2]
+    assert run(sql.incomplete_matches(Filters(category="saree"))) == 0
+    assert run(sql.incomplete_matches(Filters(category="shirt", brand="Adidas", colour="wine"))) == 0
+
+
+def test_placeholders_still_listed_for_owner_readiness():
+    assert "title" in missing_fields(facts_from_fixture(PLACEHOLDERS[0]))

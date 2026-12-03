@@ -28,8 +28,8 @@ Scripted actions stand in for the model. Offline mode measures rules, state, sea
 | Provider errors (separate from semantic failures) | 0 |
 | Simulated provider errors (scripted) | 2 |
 | Runtime errors | 0 |
-| Median latency (ms) | 0.29 |
-| 95th percentile latency (ms) | 1.7 |
+| Median latency (ms) | 0.3 |
+| 95th percentile latency (ms) | 1.72 |
 
 Ratios use only the turns where the check applies; `passed` uses all turns. Turns the engine cannot run (onboarding stages, quotes, forwarded or stock-change inputs for the version-1 engine) are counted as failures, not dropped. Provider errors are counted apart from semantic failures; scripted (simulated) provider errors are not provider errors.
 
@@ -74,8 +74,8 @@ Baseline: **v1 offline corpus2** (offline-fixture-intent, corpus 2). This run: *
 | Provider errors (separate from semantic failures) | 0 | 0 | +0 |
 | Simulated provider errors (scripted) | 0 | 2 | +2 |
 | Runtime errors | 0 | 0 | +0 |
-| Median latency (ms) | 4.76 | 0.29 | -4.47 |
-| 95th percentile latency (ms) | 8.68 | 1.7 | -6.98 |
+| Median latency (ms) | 4.76 | 0.3 | -4.46 |
+| 95th percentile latency (ms) | 8.68 | 1.72 | -6.96 |
 
 Turns fixed: 70. Turns regressed: 0.
 
@@ -84,7 +84,7 @@ Turns fixed: 70. Turns regressed: 0.
 
 | Field | Value |
 |---|---|
-| generated at utc | 2026-12-03T18:50:27.899602+00:00 |
+| generated at utc | 2026-12-03T19:40:37.204026+00:00 |
 | corpus version | 2 |
 | fixture sha256 | 3800cb2fb27e3f43f72140b6f5336b2c0b456cef7b7df5d7d34b2e67efa2000b |
 | engine kind | dialogue |

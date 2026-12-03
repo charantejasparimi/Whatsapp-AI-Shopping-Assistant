@@ -14,6 +14,7 @@ Rules kept here:
 No database, network or AI calls. See docs/whatsapp-agent/v2-implementation-plan.md §3.B.
 """
 
+import re
 from decimal import Decimal
 
 from app.palette import COLOUR_INFO, UNTAGGED, size_sort
@@ -36,13 +37,14 @@ TEMPLATES: dict[str, dict[Language, str]] = {
     # One fixed bilingual text: the language is not known yet.
     "welcome_language": dict.fromkeys(
         ("en", "te", "tenglish"),
-        "Namaskaram! Welcome to our shop. Which language do you prefer?\n"
+        "Namaskaram! Welcome to our shop. Please choose your language.\n"
+        "నమస్కారం! మీకు ఏ భాష కావాలి?\n"
         "1 — తెలుగు\n2 — English\n3 — Tenglish (Telugu in English letters)\n"
-        "Type normally, no commands needed.",
+        "Reply 1, 2 or 3.",
     ),
     "language_again": dict.fromkeys(
         ("en", "te", "tenglish"),
-        "Please choose a language / భాష ఎంచుకోండి:\n"
+        "Please choose a language / మీకు ఏ భాష కావాలి?\n"
         "1 — తెలుగు\n2 — English\n3 — Tenglish (Telugu in English letters)",
     ),
     "choice": {
@@ -79,6 +81,12 @@ TEMPLATES: dict[str, dict[Language, str]] = {
         "te": "ధన్యవాదాలు! ఇంకేమైనా కావాలంటే మెసేజ్ చేయండి.",
         "tenglish": "Thanks andi! Inka emaina kavalante message cheyyandi.",
     },
+    # A bare "ok"/"haa"/"sorry" with nothing pending: acknowledge briefly, never "you're welcome".
+    "ack": {
+        "en": "Okay 👍 Want to see anything else?",
+        "te": "సరే 👍 ఇంకా ఏమైనా చూపించాలా?",
+        "tenglish": "Sare 👍 Inka emaina chupinchala?",
+    },
     "language_switched": {
         "en": "Sure, I'll reply in English from now on.",
         "te": "సరే, ఇకపై తెలుగులో సమాధానం ఇస్తాను.",
@@ -111,6 +119,16 @@ TEMPLATES: dict[str, dict[Language, str]] = {
         "te": "ఫోటో కావాలా, ఇంకా వివరాలు కావాలా?",
         "tenglish": "Photo kavala, inka details kavala?",
     },
+    "ask_more_details": {
+        "en": "Would you like more details?",
+        "te": "ఇంకా వివరాలు కావాలా?",
+        "tenglish": "Inka details kavala?",
+    },
+    "browse_no_more": {
+        "en": "That's all we have in stock for {summary} right now.",
+        "te": "ప్రస్తుతం {summary} లో స్టాక్‌లో ఇంతే ఉన్నాయి.",
+        "tenglish": "Ippudu {summary} lo stock inthe andi.",
+    },
     "ask_which": {
         "en": "Which one would you like to know more about?",
         "te": "వీటిలో దేని గురించి ఇంకా తెలుసుకోవాలి?",
@@ -135,7 +153,7 @@ TEMPLATES: dict[str, dict[Language, str]] = {
     "details_price": {
         "en": "{name} is listed at {price}.",
         "te": "{name} ధర {price}.",
-        "tenglish": "{name} listed price {price}.",
+        "tenglish": "{name} {price} andi.",
     },
     "details_fabric": {
         "en": "{name} is recorded as {fabric}. Stretch, fit and care details aren't recorded.",
@@ -152,6 +170,11 @@ TEMPLATES: dict[str, dict[Language, str]] = {
         "te": "{name} {colours} రంగుల్లో అందుబాటులో ఉంది.",
         "tenglish": "{name} {colours} colours lo undi.",
     },
+    "details_colour_one": {
+        "en": "{name} is available in {colours}.",
+        "te": "{name} {colours} రంగులో అందుబాటులో ఉంది.",
+        "tenglish": "{name} {colours} colour lo undi.",
+    },
     "details_availability": {
         "en": "Current stock of {name}: {stock}. Items aren't reserved until the owner confirms.",
         "te": "{name} ప్రస్తుత స్టాక్: {stock}. ఓనర్ నిర్ధారించే వరకు రిజర్వ్ కాదు.",
@@ -162,10 +185,21 @@ TEMPLATES: dict[str, dict[Language, str]] = {
         "te": "{name} {size} సైజు స్టాక్‌లో ఉంది: {colours}.",
         "tenglish": "{name} {size} size stock lo undi: {colours}.",
     },
+    # Plain answers for a size/colour that isn't there: "M ledu — XL matrame undi".
     "availability_size_no": {
-        "en": "{name} isn't in stock in size {size}. Available sizes: {sizes}.",
-        "te": "{name} {size} సైజు స్టాక్‌లో లేదు. ఉన్న సైజులు: {sizes}.",
-        "tenglish": "{name} {size} size stock lo ledu. Unna sizes: {sizes}.",
+        "en": "Size {size} isn't in stock — only {sizes} for {name}.",
+        "te": "{size} సైజు లేదు — {name} {sizes} సైజు మాత్రమే ఉంది.",
+        "tenglish": "{size} size ledu andi — {name} {sizes} size matrame undi.",
+    },
+    "availability_colour_no": {
+        "en": "{colour} isn't in stock — {name} is only in {colours}.",
+        "te": "{colour} లేదు — {name} {colours} మాత్రమే ఉంది.",
+        "tenglish": "{colour} ledu andi — {name} {colours} matrame undi.",
+    },
+    "availability_colour_yes": {
+        "en": "Yes, {name} is in stock in {colour}: {sizes}.",
+        "te": "అవును, {name} {colour} రంగులో ఉంది: {sizes}.",
+        "tenglish": "Undi andi, {name} {colour} lo undi: {sizes}.",
     },
     "details_photo": {
         "en": "Here is the photo of {name}.",
@@ -289,6 +323,55 @@ TEMPLATES: dict[str, dict[Language, str]] = {
         "te": "ఏ సైజులు కావాలి?",
         "tenglish": "E sizes kavali?",
     },
+    "service_ask_measurements": {
+        "en": "Please send the measurements, or bring a sample piece.",
+        "te": "కొలతలు పంపండి, లేదా ఒక శాంపిల్ బట్ట తీసుకురండి.",
+        "tenglish": "Measurements pampandi, leda oka sample piece teesukuraandi.",
+    },
+    "service_field_measurements": {
+        "en": "measurements {value}",
+        "te": "కొలతలు {value}",
+        "tenglish": "measurements {value}",
+    },
+    "service_field_design_noted": {"en": "design noted", "te": "డిజైన్ వివరాలు", "tenglish": "design noted"},
+    "service_field_sizes_noted": {"en": "sizes noted", "te": "సైజు వివరాలు", "tenglish": "sizes noted"},
+    "service_field_measurements_noted": {
+        "en": "measurements noted",
+        "te": "కొలతల వివరాలు",
+        "tenglish": "measurements noted",
+    },
+    "service_field_date_noted": {"en": "date noted", "te": "తేదీ వివరాలు", "tenglish": "date noted"},
+    "service_no_new": {
+        "en": "The owner confirms the price and date. Shall I pass your request to the owner?",
+        "te": "ధర, తేదీని ఓనర్ నిర్ధారిస్తారు. మీ వివరాలు ఓనర్‌కి పంపమంటారా?",
+        "tenglish": "Price, date owner confirm chestaru. Mee details owner ki pampamantara?",
+    },
+    "service_handover": {
+        "en": "I've noted it: {fields}. The owner will reply here with the price and date.",
+        "te": "నమోదు చేశాను: {fields}. ఓనర్ ధర, తేదీతో ఇక్కడే సమాధానం ఇస్తారు.",
+        "tenglish": "Note chesanu: {fields}. Owner price, date tho ikkade reply istaru.",
+    },
+    # ---- purchase ----------------------------------------------------------------------
+    "order_summary": {
+        "en": "{item} — {price}. I'll pass this to the owner to confirm and keep it for you. "
+        "They will reply here.",
+        "te": "{item} — {price}. ఇది ఓనర్‌కి పంపుతాను; వారు నిర్ధారించి మీ కోసం ఉంచుతారు. "
+        "వారు ఇక్కడే సమాధానం ఇస్తారు.",
+        "tenglish": "{item} — {price}. Idi owner ki pamputanu; vaaru confirm chesi meekosam unchutaru. "
+        "Vaaru ikkade reply istaru.",
+    },
+    "order_ask_size": {
+        "en": "Sure! {name} — which size do you want: {options}?",
+        "te": "సరే! {name} — ఏ సైజు కావాలి: {options}?",
+        "tenglish": "Sare! {name} — e size kavali: {options}?",
+    },
+    "order_ask_colour": {
+        "en": "Sure! {name} — which colour do you want: {options}?",
+        "te": "సరే! {name} — ఏ రంగు కావాలి: {options}?",
+        "tenglish": "Sare! {name} — e colour kavali: {options}?",
+    },
+    "order_colour": {"en": "colour {value}", "te": "రంగు {value}", "tenglish": "colour {value}"},
+    "order_size": {"en": "size {value}", "te": "సైజు {value}", "tenglish": "size {value}"},
     "service_ask_date": {
         "en": "By what date do you need it?",
         "te": "ఏ తేదీకి కావాలి?",
@@ -308,7 +391,7 @@ TEMPLATES: dict[str, dict[Language, str]] = {
     "discount_unknown": {
         "en": "The listed price is {price}; I can't confirm a discount. Would you like the owner to check?",
         "te": "లిస్ట్ ధర {price}; డిస్కౌంట్‌ను నేను నిర్ధారించలేను. ఓనర్‌తో చెక్ చేయించాలా?",
-        "tenglish": "Listed price {price}; discount nenu confirm cheyyalenu. Owner tho check cheyinchala?",
+        "tenglish": "Price {price} andi; discount nenu confirm cheyyalenu. Owner tho check cheyinchala?",
     },
     "policy_unknown": {
         "en": "I don't have the shop's {topic} details recorded. Would you like the owner to answer?",
@@ -348,11 +431,46 @@ TEMPLATES: dict[str, dict[Language, str]] = {
         "te": "ఈ వెర్షన్‌లో డాక్యుమెంట్లు చదవలేను. మీ దుస్తుల వివరాలు ఇక్కడ టైప్ చేయండి.",
         "tenglish": "Ee version lo documents chadavalenu. Mee dress details ikkade type cheyyandi.",
     },
+    # Never suggests "reply owner": a later "ok" must not read as an owner choice.
     "temporary_failure": {
-        "en": "Sorry, I couldn't check that just now. Please try again in a moment, or reply owner for the shop owner.",
-        "te": "క్షమించండి, ఇప్పుడు చెక్ చేయలేకపోయాను. కాసేపటి తర్వాత మళ్లీ ప్రయత్నించండి, లేదా ఓనర్ అని పంపండి.",
-        "tenglish": "Sorry, ippudu check cheyyalekapoyanu. Konchem sepu tarvata malli try cheyyandi, leda owner ani pampandi.",
+        "en": "Sorry, I couldn't check that just now. Please try again in a moment.",
+        "te": "క్షమించండి, ఇప్పుడు చెక్ చేయలేకపోయాను. కాసేపటి తర్వాత మళ్లీ ప్రయత్నించండి.",
+        "tenglish": "Sorry, ippudu check cheyyalekapoyanu. Konchem sepu tarvata malli try cheyyandi.",
     },
+    "forwarded_price": {
+        "en": "Our listed price for {name} is {price}. I can't confirm the price in a forwarded message; "
+        "shall I ask the owner?",
+        "te": "{name} మా ధర {price}. ఫార్వర్డ్ మెసేజ్‌లోని ధరను నేను నిర్ధారించలేను; ఓనర్‌ను అడగమంటారా?",
+        "tenglish": "{name} ma price {price} andi. Forward message lo price nenu confirm cheyyalenu; "
+        "owner ni adagamantara?",
+    },
+    "compare_prices": {
+        "en": "{a} is {pa} and {b} is {pb} — {cheaper} is cheaper.",
+        "te": "{a} {pa}, {b} {pb} — {cheaper} తక్కువ ధర.",
+        "tenglish": "{a} {pa}, {b} {pb} — {cheaper} takkuva andi.",
+    },
+    "compare_prices_same": {
+        "en": "{a} is {pa} and {b} is {pb}.",
+        "te": "{a} ధర {pa}, {b} ధర {pb}.",
+        "tenglish": "{a} {pa}, {b} {pb} andi.",
+    },
+    "compare_fabric": {
+        "en": "Fabric: {a} — {fa}; {b} — {fb}.",
+        "te": "ఫ్యాబ్రిక్: {a} — {fa}; {b} — {fb}.",
+        "tenglish": "Fabric: {a} — {fa}; {b} — {fb}.",
+    },
+    "fact_not_recorded": {"en": "not recorded", "te": "నమోదు కాలేదు", "tenglish": "record cheyyaledu"},
+    "cheapest_already": {
+        "en": "That's the lowest-priced {kind} we have right now.",
+        "te": "ప్రస్తుతం మా దగ్గర ఇదే తక్కువ ధర {kind}.",
+        "tenglish": "Ippudu ma daggara idhe takkuva price {kind} andi.",
+    },
+    "service_also_noted": {
+        "en": "I've also noted your {kind} request for the owner.",
+        "te": "మీ {kind} రిక్వెస్ట్ కూడా ఓనర్ కోసం నమోదు చేశాను.",
+        "tenglish": "Mee {kind} request kuda owner kosam note chesanu.",
+    },
+    "and_word": {"en": "and", "te": "మరియు", "tenglish": "and"},
     "forwarded_unverified": {
         "en": "I can't verify details in a forwarded message. Tell me the item you want and I'll check current stock.",
         "te": "ఫార్వర్డ్ చేసిన మెసేజ్ వివరాలను నేను నిర్ధారించలేను. కావాల్సిన ఐటెమ్ చెప్తే ప్రస్తుత స్టాక్ చూస్తాను.",
@@ -475,19 +593,25 @@ def _colours(variants: list[Variant], lang: Language, quantities: bool = False) 
     return ", ".join(out)
 
 
-def _next_question(variants: list[Variant], f: Filters, lang: Language, many: bool) -> str:
-    """The single next decision: size, then colour, then which/photo-or-details."""
+def _next_question(variants: list[Variant], f: Filters, lang: Language, many: bool, photos: bool = False) -> str:
+    """The single next decision: size, then colour, then which/photo-or-details (never "photo?"
+    when the photos are being sent with this reply)."""
     sizes = {s for v in variants for s, _ in v.sizes}
     colours = {v.colour_key for v in variants if v.colour_key != UNTAGGED}
     if f.size is None and len(sizes) > 1:
         return t("ask_size", lang)
     if f.colour is None and len(colours) > 1:
         return t("ask_colour", lang)
-    return t("ask_which" if many else "ask_photo_or_details", lang)
+    if many:
+        return t("ask_which", lang)
+    return t("ask_more_details" if photos else "ask_photo_or_details", lang)
 
 
-def render_results(products: list[ProductFacts], f: Filters, lang: Language) -> str:
-    """At most three compact product lines, then one next question."""
+def render_results(
+    products: list[ProductFacts], f: Filters, lang: Language, photos: bool = False, known: Filters | None = None
+) -> str:
+    """At most three compact product lines, then one next question. `photos`: the reply is sent
+    with product photos, so it does not offer a photo."""
     shown = [p for p in products if p.available(f.size, f.colour)][:_MAX_LINES]
     if not shown:
         return render_no_match(f, None, 0, lang)
@@ -498,12 +622,16 @@ def render_results(products: list[ProductFacts], f: Filters, lang: Language) -> 
         all_variants += variants
         brand = f" ({p.brand})" if p.brand and p.brand.lower() not in _name(p, lang).lower() else ""
         lines.append(f"{n}. {_name(p, lang)}{brand} — {_price_or_owner(p, lang)} — {_stock(variants, lang)}")
-    lines.append(_next_question(all_variants, f, lang, many=len(shown) > 1))
+    # `known`: size/colour the customer already said (even if not a filter): never asked again.
+    lines.append(_next_question(all_variants, known or f, lang, many=len(shown) > 1, photos=photos))
     return "\n".join(lines)
 
 
-def render_details(p: ProductFacts, topic: DetailTopic, lang: Language, size: str | None = None) -> str:
-    """Verified facts about one product. Only `availability` states quantities."""
+def render_details(
+    p: ProductFacts, topic: DetailTopic, lang: Language, size: str | None = None, colour: str | None = None
+) -> str:
+    """Verified facts about one product. Only `availability` states quantities. A requested
+    size/colour that isn't in stock gets a plain "M ledu — XL matrame undi" answer."""
     name = _name(p, lang)
     variants = p.available()
     if p.archived or not variants:
@@ -523,6 +651,17 @@ def render_details(p: ProductFacts, topic: DetailTopic, lang: Language, size: st
         if not any(v.photo_key for v in p.variants):
             return t("missing_fact", lang, fact=t("fact_photo", lang), name=name)
         return t("details_photo", lang, name=name)
+
+    if colour and colour in COLOUR_INFO and topic in ("availability", "sizes", "colours", "general"):
+        coloured = p.available(size, colour)
+        if not coloured:
+            if not p.available(None, colour):
+                names = _colours(variants, lang) or _stock(variants, lang)
+                return t("availability_colour_no", lang, colour=colour_name(colour, lang), name=name, colours=names)
+            # the colour exists, just not in this size: fall through to the size answer
+        else:
+            return t("availability_colour_yes", lang, name=name, colour=colour_name(colour, lang),
+                     sizes=_sizes([s for v in coloured for s, _ in v.sizes]))
 
     if size:
         sized = p.available(size)
@@ -547,7 +686,8 @@ def render_details(p: ProductFacts, topic: DetailTopic, lang: Language, size: st
         colours = _colours(variants, lang)
         if not colours:
             return t("missing_fact", lang, fact=t("fact_sizes", lang), name=name)
-        return t("details_colours", lang, name=name, colours=colours)
+        one = len([v for v in variants if v.colour_key != UNTAGGED]) == 1
+        return t("details_colour_one" if one else "details_colours", lang, name=name, colours=colours)
     if topic == "availability":
         return t("details_availability", lang, name=name, stock=_stock(variants, lang, quantities=True))
 
@@ -636,38 +776,60 @@ def _clean(value: str) -> str:
     return " ".join(value.replace("₹", "").split())
 
 
-def render_service(service: ServiceFields | None, lang: Language) -> str:
-    """Confirm known service fields, ask for one missing one, and say the owner confirms
-    price and date. Never quotes a price."""
+_TE_SCRIPT = re.compile(r"[ఀ-౿]")
+_LATIN = re.compile(r"[A-Za-z]")
+
+
+def _service_value(field: str, value: str, lang: Language) -> str:
+    """Customer/model text for a service field, kept only when it fits the chat language:
+    English words are not echoed into a Telugu reply (and Telugu script not into an English or
+    Tenglish one); a template phrase ("డిజైన్ వివరాలు") is used instead."""
+    v = _clean(value)
+    if (lang == "te" and _LATIN.search(v) and not _TE_SCRIPT.search(v)) or (
+        lang != "te" and _TE_SCRIPT.search(v)
+    ):
+        return t(f"service_field_{field}_noted", lang)
+    return t(f"service_field_{field}", lang, value=v)
+
+
+def service_fields(service: ServiceFields | None, lang: Language) -> str:
+    """"printing, design logo, 20 pieces" in the chat language (no price, ever)."""
     s = service or ServiceFields()
     known: list[str] = []
     if s.kind:
         known.append(t(f"service_kind_{s.kind}", lang))
     if s.design:
-        known.append(t("service_field_design", lang, value=_clean(s.design)))
+        known.append(_service_value("design", s.design, lang))
     if s.quantity:
         known.append(t("service_field_quantity", lang, value=s.quantity))
     if s.sizes:
-        known.append(t("service_field_sizes", lang, value=_clean(s.sizes)))
+        known.append(_service_value("measurements" if s.kind == "tailoring" else "sizes", s.sizes, lang))
     if s.date:
-        known.append(t("service_field_date", lang, value=_clean(s.date)))
+        known.append(_service_value("date", s.date, lang))
+    return ", ".join(known)
 
+
+def render_service(service: ServiceFields | None, lang: Language) -> str:
+    """Confirm known service fields, ask for one missing one, and say the owner confirms
+    price and date. Never quotes a price. Tailoring asks design -> measurements (or a sample)
+    -> date; printing and custom orders ask design -> quantity -> sizes -> date."""
+    s = service or ServiceFields()
     if not s.kind:
         ask = "service_ask_kind"
-    elif not s.design:
-        ask = "service_ask_design"
-    elif not s.quantity:
-        ask = "service_ask_quantity"
-    elif not s.sizes:
-        ask = "service_ask_sizes"
-    elif not s.date:
-        ask = "service_ask_date"
     else:
-        ask = "service_complete"
+        order = ("design", "sizes", "date") if s.kind == "tailoring" else ("design", "quantity", "sizes", "date")
+        missing = next((f for f in order if not getattr(s, f)), None)
+        if missing is None:
+            ask = "service_complete"
+        elif missing == "sizes" and s.kind == "tailoring":
+            ask = "service_ask_measurements"
+        else:
+            ask = f"service_ask_{missing}"
 
     parts = []
-    if known:
-        parts.append(t("service_noted", lang, fields=", ".join(known)))
+    fields = service_fields(s, lang)
+    if fields:
+        parts.append(t("service_noted", lang, fields=fields))
     parts.append(t(ask, lang))
     parts.append(t("service_owner_confirms", lang))
     return " ".join(parts)

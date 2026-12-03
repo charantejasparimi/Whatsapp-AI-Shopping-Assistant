@@ -370,14 +370,30 @@ def test_simulator_language_choice_search_and_quote_by_sim_id(sim):
     assert len(quoted["messages"]) == 10
 
 
-def test_simulator_handover_then_silence(sim):
-    prev = {"stage": "assistant", "state": DialogueState(language="en").model_dump(mode="json"), "messages": []}
+def test_simulator_handover_one_note_then_silence(sim, monkeypatch):
+    from app import whatsapp_notes
+
+    monkeypatch.setattr(
+        whatsapp_notes,
+        "get_settings",
+        lambda: SimpleNamespace(shop_hours="", shop_phone="", shop_address="", shop_maps_url=""),
+    )
+    prev = {"stage": "assistant", "state": DialogueState(language="te").model_dump(mode="json"), "messages": []}
     out = turn(sim, "owner", prev)
-    assert out["handover"] is True and out["stage"] == "human" and out["state"] == {}
+    assert out["handover"] is True and out["stage"] == "human"
+    assert out["state"] == {"language": "te", "human_note_sent": False}
     calls = len(sim.seen)
-    silent = turn(sim, "hello?", out)
-    assert silent["stage"] == "human" and len(sim.seen) == calls
-    assert silent["messages"][-1]["direction"] == "in" and silent["messages"][-1]["text"] == "hello?"
+    noted = turn(sim, "hello?", out)
+    assert noted["stage"] == "human" and len(sim.seen) == calls
+    assert noted["messages"][-2]["text"] == "hello?"
+    assert noted["messages"][-1]["direction"] == "out" and "ఓనర్‌కి" in noted["messages"][-1]["text"]
+    assert noted["state"] == {"language": "te", "human_note_sent": True}
+    silent = turn(sim, "anyone?", noted)
+    assert silent["messages"][-1]["direction"] == "in" and silent["messages"][-1]["text"] == "anyone?"
+    assert silent["state"] == {"language": "te", "human_note_sent": True}
+    # An old client that sends {} for the human stage stays silent (no handover flag).
+    legacy = turn(sim, "hi", {"stage": "human", "state": {}, "messages": []})
+    assert legacy["messages"][-1]["direction"] == "in" and legacy["state"] == {}
 
 
 def test_simulator_bounds_input(sim):

@@ -238,7 +238,7 @@ def test_details_topics():
     assert "XL (0)" not in avail
     assert "XL" in render_details(HOODIE, "availability", "en", size="xl")
     no_size = render_details(HOODIE, "availability", "en", size="3XL")
-    assert "isn't in stock in size 3XL" in no_size and "M, L, XL" in no_size
+    assert no_size == "Size 3XL isn't in stock — only M, L, XL for Adidas cotton hoodie."
     assert "Blue, Black" in render_details(HOODIE, "colours", "en")
     assert "నీలం" in render_details(HOODIE, "colours", "te")
     assert render_details(HOODIE, "photo", "en") == "Here is the photo of Adidas cotton hoodie."

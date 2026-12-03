@@ -43,6 +43,12 @@ class Settings(BaseSettings):
 
     # Shop name printed on downloads (stock list, catalogue, orders list). Empty = no name line.
     shop_name: str = ""
+    # Shop facts the WhatsApp assistant may tell customers (app/whatsapp_notes.py).
+    # Empty = not configured: the assistant says it does not have them recorded.
+    shop_address: str = ""
+    shop_phone: str = ""
+    shop_hours: str = ""
+    shop_maps_url: str = ""
 
     # Isolated QR-only bridge; keys stay server-side.
     whatsapp_bridge_url: str = "http://127.0.0.1:3002"

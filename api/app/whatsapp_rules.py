@@ -103,11 +103,13 @@ def _bare_media(text: str | None) -> bool:
 
 # ---------------------------------------------------------------- language
 
-_TE_WORDS = {"telugu", "telgu", "thelugu", "telugulo", "teluguloo"}
-_EN_WORDS = {"english", "inglish", "englis", "englishlo", "eng"}
-_TG_WORDS = {"tenglish", "telglish", "tinglish", "teluglish", "tanglish", "tg"}
+_TE_WORDS = {"telugu", "telgu", "thelugu", "telugulo", "teluguloo", "tellugu", "telegu", "telug", "thelgu",
+             "telungu", "telgulo", "tellugulo"}
+_EN_WORDS = {"english", "inglish", "englis", "englishlo", "eng", "englsh", "inglis", "engilsh", "englih",
+             "inglishlo"}
+_TG_WORDS = {"tenglish", "telglish", "tinglish", "teluglish", "tanglish", "tg", "tenglis", "tenglsh", "tinglis"}
 _SCRIPT_WORDS = {"letters", "letter", "lipi", "script", "roman", "alphabets", "mix", "mixed", "mixing"}
-_TE_PREFIX = ("తెలుగు",)
+_TE_PREFIX = ("తెలుగు", "తెలుగ్", "తెలుగ", "తెలగు")
 _EN_PREFIX = ("ఇంగ్లీష్", "ఇంగ్లిష్", "ఇంగ్లీషు", "ఇంగ్లిషు")
 _LANG_FILLER = _BASE_FILLER | {
     "lo", "lone", "loney", "lonu", "cheppu", "cheppandi", "chepandi", "cheppara", "chepu",
@@ -170,6 +172,23 @@ def parse_language(text: str | None, stage: str) -> Language | None:
     return "en"
 
 
+# Loose spellings that still clearly name a language ("tellugu lo", "inglish", "tinglish").
+_LANG_MENTION_PREFIX = ("telu", "telg", "tellu", "thelu", "tele", "tengl", "tingl", "telgl", "engl", "ingl")
+
+
+def mentions_language(text: str | None) -> bool:
+    """True when the message names a language at all (a model-chosen language is trusted only
+    then: "shirt" is never a language choice)."""
+    if parse_language(text, "language"):
+        return True
+    for t in _tokens(text):
+        if t in _TE_WORDS or t in _EN_WORDS or t in _TG_WORDS:
+            return True
+        if _starts(t, _TE_PREFIX) or _starts(t, _EN_PREFIX) or _starts(t, _LANG_MENTION_PREFIX):
+            return True
+    return False
+
+
 # ---------------------------------------------------------------- assistant / owner choice
 
 _ASSISTANT_WORDS = {
@@ -199,12 +218,23 @@ def _assistant_token(t: str) -> bool:
 
 
 def is_owner_request(text: str | None) -> bool:
-    """A whole message asking for the owner/a human ("owner", "owner tho matladali", "ఓనర్‌తో
-    మాట్లాడాలి", "talk to a human"). No digits: "2" is owner only in the choice stage."""
+    """A message asking for the owner/a human ("owner", "owner tho matladali", "ఓనర్‌తో
+    మాట్లాడాలి", "talk to a human", or any message of up to 8 words naming the owner).
+    No digits: "2" is owner only in the choice stage."""
     toks = _tokens(text)
     if any(_assistant_token(t) for t in toks):
         return False
-    return _only(toks, _owner_token, _CHOICE_FILLER)
+    if _only(toks, _owner_token, _CHOICE_FILLER):
+        return True
+    # Short messages that name the owner anywhere: "owner number ivvu bro", "anna owner tho
+    # matladali". (A phone-number request is answered by the dialogue when SHOP_PHONE is set.)
+    # A shopping question that merely mentions the owner ("owner, what is the price?") is not one.
+    return (
+        0 < len(toks) <= 8
+        and any(_owner_token(t) for t in toks)
+        and not any(t in _NO_WORDS for t in toks)
+        and detail_topic_hint(text) is None
+    )
 
 
 def parse_choice(text: str | None, stage: str) -> Literal["assistant", "owner"] | None:
@@ -514,6 +544,173 @@ def resolve_quote(
     return "none", []
 
 
+# ---------------------------------------------------------------- acknowledgements
+
+_ACK_WORDS = {
+    "ok", "okay", "okey", "okk", "k", "kk", "haa", "ha", "haan", "han", "hmm", "hm", "sare", "sari",
+    "sarey", "alright", "fine", "sorry", "sry", "achha", "acha", "oh", "ohh", "accha",
+    "ఓకే", "సరే", "హా", "హాం", "సారీ", "అలాగే",
+}
+_ACK_EMOJI = "👍👌🙂😊✅🙏 ️"
+
+
+def is_acknowledgement(text: str | None) -> bool:
+    """A bare "ok"/"haa"/"sare"/"hmm"/"👍"/"సరే"/"sorry": acknowledges, asks nothing.
+    (With a pending owner offer or relax question the dialogue still reads it as yes.)"""
+    raw = (text or "").strip()
+    if raw and all(ch in _ACK_EMOJI for ch in raw) and any(ch in "👍👌🙂😊✅" for ch in raw):
+        return True
+    toks = _tokens(text)
+    return _only(toks, lambda t: t in _ACK_WORDS, _BASE_FILLER | {"andi", "ji"})
+
+
+# ---------------------------------------------------------------- purchase intent
+
+_BUY_WORDS = {
+    "teesukuntanu", "teesukunta", "tisukuntanu", "tisukunta", "theesukuntanu", "theesukunta",
+    "thesukuntanu", "tesukuntanu", "teeskuntanu", "teeskunta", "tiskunta", "kontanu", "konta",
+    "konukuntanu", "book", "booking", "order", "confirm", "confirmed", "buy", "purchase", "final",
+    "fix", "pack", "parcel", "తీసుకుంటాను", "తీసుకుంటా", "కొంటాను", "బుక్", "ఆర్డర్", "కన్ఫర్మ్",
+}
+_BUY_THIS = {"idi", "adi", "this", "that", "it", "dheeni", "deeni", "ఇది", "అది", "దీన్ని", "దాన్ని"}
+_BUY_WANT = {"kavali", "kaavali", "kavalandi", "want", "take", "need", "కావాలి", "తీసుకుంటాను"}
+_BUY_FILLER = _BASE_FILLER | {
+    "naaku", "naku", "nenu", "i", "ill", "will", "me", "my", "for", "cheyyandi", "cheyandi", "chey",
+    "cheyi", "cheyyi", "chesukuntanu", "cheyandii", "now", "ippude", "one", "piece", "same", "it",
+    "this", "do", "can", "you", "please", "the", "item", "ok", "okay", "sare", "lets", "let", "us",
+    "go", "with", "ahead", "నాకు", "నేను", "చేయండి", "చెయ్యండి", "సరే", "ఇదే", "అదే", "idhe", "ade",
+}
+
+
+def is_purchase_intent(text: str | None) -> bool:
+    """Whole-message "I'll take it": "teesukuntanu", "idi kavali", "naaku idi kavali", "I'll take
+    it", "book cheyyandi", "order", "confirm", "తీసుకుంటాను", "ఇది కావాలి"."""
+    toks = _tokens(text)
+    if not toks:
+        return False
+    if any(t in _NO_WORDS for t in toks):
+        return False
+    if _only(toks, lambda t: t in _BUY_WORDS, _BUY_FILLER | _BUY_THIS | _BUY_WANT):
+        return True
+    has_this = any(t in _BUY_THIS or t in {"idhe", "ade", "ఇదే", "అదే"} for t in toks)
+    has_want = any(t in _BUY_WANT for t in toks)
+    return has_this and has_want and _only(toks, lambda t: t in _BUY_WANT, _BUY_FILLER | _BUY_THIS)
+
+
+# ---------------------------------------------------------------- browse ("what do you have?")
+
+_SHOW_WORDS = {
+    "chupinchu", "chupinchandi", "choopinchu", "choopinchandi", "chupandi", "chupistara", "chupinchara",
+    "chupi", "chupu", "show", "చూపించు", "చూపించండి", "చూపండి", "చూపిస్తారా",
+}
+_HAVE_WORDS = {"undi", "unnai", "unnayi", "unnay", "unnaye", "have", "got", "ఉన్నాయి", "ఉంది"}
+_WHAT_WORDS = {"em", "emi", "emiti", "enti", "what", "ఏం", "ఏమి", "ఏమేమి", "ఏమేం"}
+_WHAT_HAVE = {"emunnai", "emunnayi", "emunnay", "emundi", "ఏమున్నాయి", "ఏమేమున్నాయి", "ఏముంది"}
+_MORE_WORDS = {"inka", "inkaa", "inkem", "more", "else", "other", "others", "vere", "next", "ఇంకా", "వేరే",
+               "ఇంకేం", "ఇంకేమి"}
+_ALL_WORDS = {"anni", "all", "everything", "items", "item", "dresses", "dress", "clothes", "stock",
+              "collection", "options", "designs", "models", "అన్నీ", "అన్ని", "ఐటమ్స్"}
+_BROWSE_FILLER = _BASE_FILLER | {
+    "shop", "lo", "me", "you", "do", "the", "your", "in", "mee", "meeru", "daggara", "ikkada", "us",
+    "available", "are", "there", "is", "a", "some", "ki", "ga", "kuda", "kooda", "can", "please",
+    "షాప్", "లో", "మీ", "దగ్గర", "ఇక్కడ",
+}
+
+
+def browse_request(text: str | None) -> Literal["all", "more"] | None:
+    """A whole-message "show me what you have": "chupinchu", "anni chupinchu", "em undi",
+    "shop lo em unnai", "what do you have", "ఏమేమి ఉన్నాయి". "more" when it asks for more
+    ("inka em unnai", "show more", "ఇంకా ఏమున్నాయి")."""
+    toks = _tokens(text)
+    if not toks:
+        return None
+    vocab = _SHOW_WORDS | _HAVE_WORDS | _WHAT_WORDS | _WHAT_HAVE | _MORE_WORDS | _ALL_WORDS
+    if not all(t in vocab or t in _BROWSE_FILLER for t in toks):
+        return None
+    shows = any(t in _SHOW_WORDS or t in _WHAT_HAVE for t in toks)
+    asks = any(t in _HAVE_WORDS for t in toks) and any(t in _WHAT_WORDS or t in _MORE_WORDS for t in toks)
+    if not (shows or asks):
+        return None
+    return "more" if any(t in _MORE_WORDS for t in toks) else "all"
+
+
+# ---------------------------------------------------------------- sizes, colours, numbers
+
+_SIZE_WORDS = {
+    "xxs": "XXS", "xs": "XS", "s": "S", "m": "M", "l": "L", "xl": "XL", "xxl": "2XL", "2xl": "2XL",
+    "xxxl": "3XL", "3xl": "3XL", "4xl": "4XL", "5xl": "5XL", "small": "S", "medium": "M", "large": "L",
+    "smal": "S", "medum": "M", "larg": "L",
+}
+
+
+def size_in(text: str | None) -> str | None:
+    """A clothing size named in the message ("M size unda", "XL?", "size 32"), normalised."""
+    toks = _tokens(text)
+    for i, t in enumerate(toks):
+        if t in _SIZE_WORDS:
+            # a lone "s"/"m"/"l" counts only next to the word size or as the whole message
+            if t in {"s", "m", "l"} and len(toks) > 1:
+                near = toks[max(0, i - 1): i + 2]
+                after_in = i > 0 and toks[i - 1] in {"in", "lo"} and i == len(toks) - 1
+                if not any(_field_of(w) == "size" for w in near) and len(toks) > 3 and not after_in:
+                    continue
+            return _SIZE_WORDS[t]
+        if t.isdigit() and 22 <= int(t) <= 48 and any(_field_of(w) == "size" for w in toks[max(0, i - 1): i + 2]):
+            return t
+    return None
+
+
+def colour_in(text: str | None) -> str | None:
+    """A palette colour named in the message ("black undaa", "నలుపు?"), as its palette key."""
+    from app.palette import COLOUR_INFO  # local import keeps rules import-light
+
+    toks = _tokens(text)
+    for key, info in COLOUR_INFO.items():
+        if key == "untagged":
+            continue
+        names = {norm(key), norm(info[0]), norm(info[1])}
+        names.discard("")
+        joined = " ".join(toks)
+        for name in names:
+            if " " in name:
+                if f" {name} " in f" {joined} ":
+                    return key
+            elif name in toks:
+                return key
+    return None
+
+
+def budget_in(text: str | None) -> bool:
+    """A price-like number (50 or more), e.g. "300 lopu", "under 800"."""
+    return any(t.isdigit() and int(t) >= 50 for t in _tokens(text) if len(t) <= 7)
+
+
+_NUMBER_WORDS = {
+    "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "ten": 10, "okati": 1, "okkati": 1,
+    "okkate": 1, "rendu": 2, "moodu": 3, "mudu": 3, "naalugu": 4, "nalugu": 4, "aidu": 5, "aaru": 6,
+    "padi": 10, "ఒకటి": 1, "ఒక్కటి": 1, "రెండు": 2, "మూడు": 3, "నాలుగు": 4, "ఐదు": 5, "ఆరు": 6, "పది": 10,
+}
+_NUMBER_FILLER = _BASE_FILLER | {"pieces", "piece", "pcs", "pc", "only", "matrame", "chalu", "కావాలి",
+                                 "kavali", "పీసులు", "పీస్", "మాత్రమే", "inches", "inch", "size"}
+
+
+def number_answer(text: str | None) -> int | None:
+    """A message that is just a count/measurement ("1", "ఒకటి", "20 pieces", "38")."""
+    toks = _tokens(text)
+    nums: list[int] = []
+    for t in toks:
+        if t.isdigit() and len(t) <= 5:
+            try:
+                nums.append(int(t))
+            except ValueError:
+                return None
+        elif t in _NUMBER_WORDS:
+            nums.append(_NUMBER_WORDS[t])
+        elif t not in _NUMBER_FILLER:
+            return None
+    return nums[0] if len(nums) == 1 else None
+
+
 # ---------------------------------------------------------------- fast path
 
 def _clear_patch(fields: Iterable[str]) -> FilterPatch:
@@ -587,4 +784,7 @@ def rule_action(inp: DialogueInput) -> TurnAction | None:
             if position > 3:
                 return TurnAction(action="clarify", clarify_reason="ambiguous_reference")
             return TurnAction(action="select", reference=Reference(kind="position", position=position))
+    if is_acknowledgement(text):
+        # A bare "ok"/"haa"/"sorry" with no question pending: acknowledge (rendered as "ack").
+        return TurnAction(action="thanks")
     return None
