@@ -355,5 +355,34 @@
     "leaveTitle": "Leave without saving?",
     "leaveBody": "This item is not saved yet. It is kept as a draft on this device, so you can resume it later.",
     "leave": "Leave"
+  },
+  "stats": {
+    "tab": "Stats",
+    "title": "Order statistics",
+    "pickMonth": "Choose month",
+    "toCollect": "Money still to collect",
+    "fromOrders_one": "from {{count}} order",
+    "fromOrders_other": "from {{count}} orders",
+    "orderValue": "Order value",
+    "ordersCreated_one": "{{count}} order this month",
+    "ordersCreated_other": "{{count}} orders this month",
+    "received": "Received this month",
+    "where": "Where are the orders?",
+    "status": {
+      "new": "New",
+      "in_work": "In work",
+      "ready": "Ready",
+      "delivered": "Delivered this month"
+    },
+    "noOrders": "No orders this month yet.",
+    "types": "Tailoring and printing",
+    "ordersCount_one": "{{count}} order",
+    "ordersCount_other": "{{count}} orders",
+    "dueSoon": "Due soon",
+    "nothingDue": "Nothing due in the next days.",
+    "today": "Today",
+    "overdue": "Overdue",
+    "owed": "{{amount}} due",
+    "paid": "Paid"
   }
 }

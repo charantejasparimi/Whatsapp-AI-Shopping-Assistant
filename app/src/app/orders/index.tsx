@@ -6,7 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 
 import { ChevronRight } from '@/components/icons';
-import { CloseIcon, PlusIcon, SearchIcon } from '@/components/icons-extra';
+import { BarChartIcon, CloseIcon, PlusIcon, SearchIcon } from '@/components/icons-extra';
 import { SideScreen } from '@/components/side-screen';
 import { Txt } from '@/components/txt';
 import { shortDate, statusColours, useArchiveOrder, useOrders, useOrderSummary, type OrderRow, type OrderType } from '@/lib/orders';
@@ -60,6 +60,16 @@ export default function OrdersList() {
             </Pressable>
           );
         })}
+        <Pressable
+          accessibilityRole="link"
+          accessibilityLabel={t('stats.title')}
+          onPress={() => router.push('/orders/stats')}
+          style={[styles.tab, styles.statsTab]}>
+          <BarChartIcon />
+          <Txt weight={700} style={{ fontSize: 14, color: colors.ink }} numberOfLines={1}>
+            {t('stats.tab')}
+          </Txt>
+        </Pressable>
       </View>
 
       <View style={styles.searchWrap}>
@@ -188,7 +198,9 @@ function OrderRowView({ o }: { o: OrderRow }) {
 
 const styles = StyleSheet.create({
   tabs: { marginHorizontal: 20, marginTop: 14, backgroundColor: colors.chip, borderRadius: 14, padding: 4, flexDirection: 'row', gap: 4 },
-  tab: { flex: 1, minHeight: 46, borderRadius: 11, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6 },
+  tab: { flex: 1, minWidth: 0, minHeight: 46, borderRadius: 11, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6 },
+  // Sized to its content (flex: 0 means zero width on web).
+  statsTab: { flexGrow: 0, flexShrink: 0, flexBasis: 'auto', flexDirection: 'row', gap: 5, paddingHorizontal: 12 },
   searchWrap: { paddingHorizontal: 20, paddingTop: 12, paddingBottom: 10 },
   search: {
     flexDirection: 'row',

@@ -10,6 +10,7 @@ from app.config import get_settings
 from app.db import get_engine
 from app.options import router as options_router
 from app.orders import router as orders_router
+from app.stats import router as stats_router
 from app.stock import router as stock_router
 from app.uploads import router as uploads_router
 
@@ -24,6 +25,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 app.include_router(stock_router)
+app.include_router(stats_router)
 app.include_router(options_router)
 app.include_router(orders_router)
 app.include_router(uploads_router)

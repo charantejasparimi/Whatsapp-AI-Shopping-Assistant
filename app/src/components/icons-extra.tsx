@@ -44,3 +44,11 @@ export function CheckIcon({ size = 15, color = '#1E6B45' }: Props) {
     </Svg>
   );
 }
+
+export function BarChartIcon({ size = 16, color = '#1C1B1A' }: Props) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={2} strokeLinecap="round">
+      <Path d="M5 20V10M12 20V4M19 20v-7" />
+    </Svg>
+  );
+}

@@ -103,6 +103,7 @@ function settle(qc: QueryClient, o: OrderDetail) {
   qc.setQueryData(keys.order(o.id), o);
   void qc.invalidateQueries({ queryKey: ['orders', 'list'] });
   void qc.invalidateQueries({ queryKey: keys.summary });
+  void qc.invalidateQueries({ queryKey: ['stats'] });
 }
 
 export function useCreateOrder() {

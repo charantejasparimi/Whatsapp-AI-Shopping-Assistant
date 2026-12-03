@@ -355,5 +355,34 @@
     "leaveTitle": "సేవ్ చేయకుండా వెళ్ళాలా?",
     "leaveBody": "ఈ వస్తువు ఇంకా సేవ్ కాలేదు. ఈ ఫోన్‌లో డ్రాఫ్ట్‌గా ఉంటుంది, తర్వాత కొనసాగించవచ్చు.",
     "leave": "వెళ్ళండి"
+  },
+  "stats": {
+    "tab": "గణాంకాలు",
+    "title": "ఆర్డర్ గణాంకాలు",
+    "pickMonth": "నెల ఎంచుకోండి",
+    "toCollect": "ఇంకా వసూలు చేయాల్సిన డబ్బు",
+    "fromOrders_one": "{{count}} ఆర్డర్ నుండి",
+    "fromOrders_other": "{{count}} ఆర్డర్ల నుండి",
+    "orderValue": "ఆర్డర్ల విలువ",
+    "ordersCreated_one": "ఈ నెల {{count}} ఆర్డర్",
+    "ordersCreated_other": "ఈ నెల {{count}} ఆర్డర్లు",
+    "received": "ఈ నెల అందినది",
+    "where": "ఆర్డర్లు ఏ దశలో ఉన్నాయి?",
+    "status": {
+      "new": "కొత్త",
+      "in_work": "పనిలో",
+      "ready": "సిద్ధం",
+      "delivered": "ఈ నెల ఇచ్చేశాం"
+    },
+    "noOrders": "ఈ నెల ఇంకా ఆర్డర్లు లేవు.",
+    "types": "టైలరింగ్, ప్రింటింగ్",
+    "ordersCount_one": "{{count}} ఆర్డర్",
+    "ordersCount_other": "{{count}} ఆర్డర్లు",
+    "dueSoon": "త్వరలో గడువు",
+    "nothingDue": "రాబోయే రోజుల్లో గడువు ఏదీ లేదు.",
+    "today": "ఈరోజు",
+    "overdue": "గడువు దాటింది",
+    "owed": "{{amount}} బాకీ",
+    "paid": "చెల్లించారు"
   }
 }

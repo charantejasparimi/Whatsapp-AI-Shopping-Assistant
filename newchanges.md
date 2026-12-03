@@ -14,7 +14,8 @@ Test at phone size: Expo Go on a phone, or the browser at 375 px wide. Switch to
 | `b07bf49` | Stock dropdowns (who for, clothing type, fabric), optional brand, and the collage split. This came from another session; most of the collage was removed again in `656294f`. |
 | `656294f` | Photo-first Add stock: each photo can get a colour, or none. The chooser, WhatsApp-post paste and collage were removed. |
 | `0bf6594` | Orders: tailoring and printing orders, customers, payments (advance and balance), status steps, reference photos. |
-| *(this commit)* | Fixes from [fix.md](fix.md): quantities kept when photos change colour, stock history kept, Save locks the form, drafts survive a refresh, faster sizes, "Quantity not entered". |
+| `0c18747` | Fixes from [fix.md](fix.md): quantities kept when photos change colour, stock history kept, Save locks the form, drafts survive a refresh, faster sizes, "Quantity not entered". |
+| *(this commit)* | Phase 7: Order statistics screen (Stats tab), `/stats/orders` and `/stats/stock`, and a plain-SQL check script. |
 
 ---
 
@@ -166,7 +167,7 @@ Test at phone size: Expo Go on a phone, or the browser at 375 px wide. Switch to
 - API: 35 fast tests pass, and 10 order tests against Neon pass. The Neon tests cover create, customer reuse, steps, payments and balance, PATCH, list order and overdue, summary, archive, and a real photo upload.
 - Browser at 375×812: steps 1–5 and the list passed. Test data was deleted afterwards.
 
-## 4. Fixes from fix.md (this commit)
+## 4. Fixes from fix.md (`0c18747`)
 
 These are the four required fixes from [fix.md](fix.md), plus two of its suggested improvements.
 
@@ -208,10 +209,58 @@ These are the four required fixes from [fix.md](fix.md), plus two of its suggest
 - In printing orders, telling shop-supplied garments apart from the customer's own, so printing a customer's T-shirt doesn't reduce shop stock.
 - The WhatsApp bridge notes (Baileys projects) are kept in fix.md for the WhatsApp phase.
 
+## 5. Order statistics, Phase 7 (this commit)
+
+**What it does:** the Order statistics screen from the design. Open it from the new **Stats** tab on the Orders list, next to Tailoring and Printing.
+
+- **Month pill:** "December ▾" opens a list of the months that have orders or payments. It shows Telugu month names when the app is in Telugu.
+- **Money still to collect:** "₹x · from N orders". This covers every open order (not delivered) that still owes money, from any month.
+- **Order value:** the total value of orders created in the chosen month, with how many orders that was.
+- **Received this month:** payments taken in the chosen month. Removed payments don't count.
+- **Where are the orders?** A bar and counts for New, In work (measuring, stitching, design, printing) and Ready right now, plus Delivered during the chosen month.
+- **Tailoring and printing:** value and order count of each, for orders created in the month, with bars.
+- **Due soon:** open orders that are overdue or due in the next 7 days, at most 10. Each has an **Overdue** / **Today** / date pill, the customer, the item and "₹x due". Tapping a row opens the order.
+- Pull down to refresh. Every order change (status, payment, archive) also refreshes the statistics.
+- **Rules:** archived orders never count. Dates use shop time (Asia/Kolkata). Orders with no due date are left out of Due soon.
+
+**API**
+- `GET /stats/orders?month=YYYY-MM` (default this month; a bad value returns 422) returns `{month, months, to_collect:{amount, orders}, orders_created, order_value, received, by_status:{new, in_work, ready, delivered}, by_type:[{type, orders, value}], due_soon:[…]}`.
+- `GET /stats/stock` is for a stock summary later and isn't shown on a screen yet. It returns:
+  - `models`, `pieces`, `uncounted_models`, `low_models`
+  - `stock_value` (pieces × price) and `unpriced_pieces`
+  - `by_category`, and `low` (the 20 lowest sizes)
+- Each endpoint is one SQL statement, so one round trip to the database.
+- **"Done when numbers match a hand-checked SQL query":** `cd api && uv run python -m scripts.check_stats [YYYY-MM]` recalculates all 23 numbers with separate plain SQL and prints PASS or FAIL for each.
+
+**Test**
+1. **Create three orders:**
+   - **A:** tailoring, total 12000, advance 4000, due in 2 days.
+   - **B:** printing, total 4800, advance 1600, due 3 days ago. Edit the due date if needed.
+   - **C:** tailoring, total 1500, no advance, due in 5 days. Set it to **Ready**.
+2. **Open Orders → Stats.** You should see:
+   - To collect **₹12,700 from 3 orders**
+   - Order value **₹18,300** (3 orders)
+   - Received **₹5,600**
+   - New **2**, In work **0**, Ready **1**
+   - Tailoring **2 orders ₹13,500**, Printing **1 order ₹4,800**
+   - Due soon: B first with a red **Overdue** pill and ₹3,200 due, then A, then C
+3. **Payment:** on A, add a payment of 8000. To collect drops to **₹4,700 from 2 orders**, and Received rises to ₹13,600.
+4. **Delivered:** set C to **Delivered**. Ready goes to 0, **Delivered this month** to 1, and C leaves Due soon and To collect.
+5. **Archive:** archive B. It disappears from every number. Restore it and it comes back.
+6. **Months:** the month pill lists only months that have data. Picking an earlier month changes the month figures, but To collect and the New/In work/Ready counts don't change.
+7. **Telugu:** check every label and the Overdue pill ("గడువు దాటింది"); nothing is cut off at 375 px.
+8. **SQL check:** run `uv run python -m scripts.check_stats`. It should print **23/23 numbers match**.
+
+**Checked here**
+- Three sample orders matching step 1 gave exactly the numbers in step 2. I also worked them out by hand. `check_stats.py` on that data printed **23/23 numbers match**.
+- The Stats tab and screen were checked at 375×812 in English and Telugu. Two bugs were fixed: the Stats tab was pushed off the screen, and the Telugu Overdue pill was cut off.
+- **API tests:** 35 fast tests pass. 4 tests against Neon pass: exact month figures from backdated data, an order made at 23:30 IST counting in the right month, removed payments and archived orders excluded, stock figures, and bad months returning 422.
+- Typecheck, lint and the web export pass. The sample orders were deleted afterwards.
+
 ## Known limits
 
 - **Speed from this laptop:** each database call to Neon takes about 0.7 s, so Save model and Change colour take 15–20 s here. The screen updates when the server answers; reload if you are unsure. On a server in US East (Ohio), next to Neon, this should be about a second.
 - **Not tried on a real phone yet:** the camera, gallery and the phone's own photo compression have only been tested in Expo web.
 - **No login:** anyone with the API address can change data. Add a shop key or PIN before deploying.
-- **Order statistics** (Phase 7) and **downloads** (Phase 8) are not built yet, so the Orders list has no Stats tab.
+- **Downloads** (Phase 8) and the APK (Phase 9) are not built yet. `GET /stats/stock` has no screen yet.
 - **Payment sheet closes slowly in the browser:** after saving a payment, the sheet's closing animation can take a moment on the web. Check that it closes on a phone.
