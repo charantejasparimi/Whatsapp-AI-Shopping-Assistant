@@ -5,6 +5,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 
+from app.ai_routes import router as ai_router
 from app.config import get_settings
 from app.db import get_engine
 from app.stock import router as stock_router
@@ -22,6 +23,7 @@ app.add_middleware(
 )
 app.include_router(stock_router)
 app.include_router(uploads_router)
+app.include_router(ai_router)
 
 
 def _fail(service: str, error: Exception) -> HTTPException:

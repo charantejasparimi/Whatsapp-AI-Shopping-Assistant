@@ -1,0 +1,206 @@
+[
+  {
+    "name": "puma joggers with price",
+    "text": "🔥 NEW ARRIVAL 🔥\nPUMA\nNarrow fit joggers\nFabric: Loop knit\nSize: L XL 2XL\nColours: Grey, Black, Blue melange, Navy, Olive\nRate: 650/-\nF 192",
+    "expect": {
+      "brand": "PUMA",
+      "code": "F 192",
+      "fabric": "Loop knit",
+      "price": 650,
+      "market_price": false,
+      "sizes": [
+        "L",
+        "XL",
+        "2XL"
+      ],
+      "colours": [
+        "grey",
+        "black",
+        "blue-melange",
+        "navy",
+        "olive"
+      ]
+    }
+  },
+  {
+    "name": "rb tees hoodie market price",
+    "text": "RB TEES 👕\nS NO 2789\nHoodie with front print\nFleece fabric\nM L XL XXL\n6 colours available - Tan, White, Blue, Navy, Maroon, Black\nMarket price",
+    "expect": {
+      "brand": "RB TEES",
+      "code": "S NO 2789",
+      "fabric": "Fleece",
+      "price": null,
+      "market_price": true,
+      "sizes": [
+        "M",
+        "L",
+        "XL",
+        "2XL"
+      ],
+      "colours": [
+        "tan",
+        "white",
+        "blue",
+        "navy",
+        "maroon",
+        "black"
+      ]
+    }
+  },
+  {
+    "name": "no price, no brand",
+    "text": "Winter collection ❄️\nTPU jackets\nXL XXL only\nNavy colour",
+    "expect": {
+      "brand": null,
+      "code": null,
+      "fabric": null,
+      "price": null,
+      "market_price": false,
+      "sizes": [
+        "XL",
+        "2XL"
+      ],
+      "colours": [
+        "navy"
+      ]
+    }
+  },
+  {
+    "name": "size range and min order",
+    "text": "*ZOOM SPORTS*\nArt no: ZS-410\nDry fit round neck T-shirt\nSizes M to XXL\nRs. 180 per piece (min 6 pcs)\nColours: red, sky blue, white",
+    "expect": {
+      "brand": "ZOOM SPORTS",
+      "code": "ZS-410",
+      "fabric": null,
+      "price": 180,
+      "market_price": false,
+      "sizes": [
+        "M",
+        "L",
+        "XL",
+        "2XL"
+      ],
+      "colours": [
+        "red",
+        "sky-blue",
+        "white"
+      ],
+      "min_order": 6
+    }
+  },
+  {
+    "name": "waist sizes trousers",
+    "text": "LEVIS STYLE COTTON TROUSERS\nCode 7781\nWaist 30 32 34 36\nBeige / Black / Navy\n₹ 499",
+    "expect": {
+      "brand": null,
+      "code": "7781",
+      "fabric": "Cotton",
+      "price": 499,
+      "market_price": false,
+      "sizes": [
+        "30",
+        "32",
+        "34",
+        "36"
+      ],
+      "colours": [
+        "beige",
+        "black",
+        "navy"
+      ]
+    }
+  },
+  {
+    "name": "mrp and wholesale rate",
+    "text": "ALLEN SOLLY polo\nPique cotton\nMRP 1299 | Our rate 420\nS M L XL\nWine, Bottle green, Charcoal",
+    "expect": {
+      "brand": "ALLEN SOLLY",
+      "code": null,
+      "fabric": "Pique cotton",
+      "price": 420,
+      "market_price": false,
+      "sizes": [
+        "S",
+        "M",
+        "L",
+        "XL"
+      ],
+      "colours": [
+        "wine",
+        "bottle-green",
+        "charcoal"
+      ]
+    }
+  },
+  {
+    "name": "telugu mixed text",
+    "text": "కొత్త స్టాక్ వచ్చింది 🙏\nNIKE track pants\nS NO 1150\nNS lycra\nL XL XXL\nధర 350 మాత్రమే\nBlack, Grey, Navy",
+    "expect": {
+      "brand": "NIKE",
+      "code": "S NO 1150",
+      "fabric": "NS lycra",
+      "price": 350,
+      "market_price": false,
+      "sizes": [
+        "L",
+        "XL",
+        "2XL"
+      ],
+      "colours": [
+        "black",
+        "grey",
+        "navy"
+      ]
+    }
+  },
+  {
+    "name": "only photo caption",
+    "text": "Available now 👆 DM for details",
+    "expect": {
+      "brand": null,
+      "code": null,
+      "fabric": null,
+      "price": null,
+      "market_price": false,
+      "sizes": [],
+      "colours": []
+    }
+  },
+  {
+    "name": "kids sizes and lowercase brand",
+    "text": "u.s polo kids tees\nage 2-3, 4-5, 6-7 yrs\nsingle jersey\n@ 160\ncolors - pink, yellow, lavender, peach",
+    "expect": {
+      "brand": "u.s polo",
+      "code": null,
+      "fabric": "single jersey",
+      "price": 160,
+      "market_price": false,
+      "sizes": [],
+      "colours": [
+        "pink",
+        "yellow",
+        "lavender",
+        "peach"
+      ]
+    }
+  },
+  {
+    "name": "set with free size",
+    "text": "SIYARAM'S\nShirting + suiting combo set\nUnstitched, free size\nItem 3312\nPrice on request (market price)\nCream, Beige, Grey melange",
+    "expect": {
+      "brand": "SIYARAM'S",
+      "code": "3312",
+      "fabric": null,
+      "price": null,
+      "market_price": true,
+      "sizes": [
+        "FREE SIZE"
+      ],
+      "colours": [
+        "cream",
+        "beige",
+        "grey-melange"
+      ]
+    }
+  }
+]

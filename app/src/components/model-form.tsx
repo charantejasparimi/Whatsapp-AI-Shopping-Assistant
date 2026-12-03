@@ -1,7 +1,8 @@
 import { useRef, useState, type ComponentRef } from 'react';
-import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 
+import { translate } from '@/lib/ai';
 import { colourName, SIZE_PRESETS, useBrands, usePalette, type ModelFields, type NewColour } from '@/lib/stock';
 import { colors, fontFamily } from '@/theme';
 
@@ -56,18 +57,43 @@ export function toFields(v: FormValues, t: (k: string) => string): { fields?: Mo
   };
 }
 
+export type Checks = ReadonlySet<keyof FormValues>;
+
+// `checks` are fields the AI filled in; editing a field clears its mark through onChange's second argument.
 export function ModelFieldsForm({
   values,
   errors,
   onChange,
+  checks = new Set(),
+  onTranslated,
 }: {
   values: FormValues;
   errors: Errors;
-  onChange: (v: FormValues) => void;
+  onChange: (v: FormValues, edited?: keyof FormValues) => void;
+  checks?: Checks;
+  onTranslated?: (field: keyof FormValues) => void;
 }) {
   const { t } = useTranslation();
   const brands = useBrands();
-  const set = (k: keyof FormValues) => (text: string) => onChange({ ...values, [k]: text });
+  const set = (k: keyof FormValues) => (text: string) => onChange({ ...values, [k]: text }, k);
+  const [translating, setTranslating] = useState(false);
+  const [translateError, setTranslateError] = useState<string | null>(null);
+  // Translate from whichever name is filled in; English wins when both are.
+  const to: 'te' | 'en' = values.title_en.trim() ? 'te' : 'en';
+  const source = to === 'te' ? values.title_en.trim() : values.title_te.trim();
+  const doTranslate = async () => {
+    setTranslating(true);
+    setTranslateError(null);
+    try {
+      const { text } = await translate(source, to);
+      onChange({ ...values, [to === 'te' ? 'title_te' : 'title_en']: text }, undefined);
+      onTranslated?.(to === 'te' ? 'title_te' : 'title_en');
+    } catch {
+      setTranslateError(t('stock.translateFailed'));
+    } finally {
+      setTranslating(false);
+    }
+  };
   const known = (brands.data ?? []).filter(
     (b) => b.name_en.toLowerCase() !== values.brand.trim().toLowerCase() && b.name_en.toLowerCase().includes(values.brand.trim().toLowerCase()),
   );
@@ -75,15 +101,15 @@ export function ModelFieldsForm({
   return (
     <View style={{ gap: 14 }}>
       <View style={styles.pair}>
-        <Field label={t('stock.form.brand')} value={values.brand} onChangeText={set('brand')} autoCapitalize="characters" error={errors.brand} maxLength={80} />
+        <Field label={t('stock.form.brand')} value={values.brand} onChangeText={set('brand')} autoCapitalize="characters" error={errors.brand} maxLength={80} check={checks.has('brand')} />
         <View style={{ width: 130 }}>
-          <Field label={t('stock.form.code')} value={values.code} onChangeText={set('code')} autoCapitalize="characters" maxLength={40} />
+          <Field label={t('stock.form.code')} value={values.code} onChangeText={set('code')} autoCapitalize="characters" maxLength={40} check={checks.has('code')} />
         </View>
       </View>
       {known.length ? (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }} keyboardShouldPersistTaps="handled">
           {known.slice(0, 8).map((b) => (
-            <Pressable key={b.id} accessibilityRole="button" onPress={() => onChange({ ...values, brand: b.name_en })} style={styles.suggest}>
+            <Pressable key={b.id} accessibilityRole="button" onPress={() => onChange({ ...values, brand: b.name_en }, 'brand')} style={styles.suggest}>
               <Txt weight={600} style={{ fontSize: 14 }}>
                 {b.name_en}
               </Txt>
@@ -93,11 +119,43 @@ export function ModelFieldsForm({
       ) : null}
       <Txt style={styles.hint}>{t('stock.form.codeHint')}</Txt>
 
-      <Field label={t('stock.form.titleEn')} value={values.title_en} onChangeText={set('title_en')} error={errors.title_en} maxLength={120} />
-      <Field label={t('stock.form.titleTe')} value={values.title_te} onChangeText={set('title_te')} hint={t('stock.form.titleTeHint')} maxLength={120} />
+      <Field
+        label={t('stock.form.titleEn')}
+        value={values.title_en}
+        onChangeText={set('title_en')}
+        error={errors.title_en}
+        maxLength={120}
+        check={checks.has('title_en')}
+      />
+      <View style={styles.translateRow}>
+        <Pressable
+          accessibilityRole="button"
+          disabled={!source || translating}
+          onPress={() => void doTranslate()}
+          style={[styles.translate, (!source || translating) && { opacity: 0.5 }]}>
+          {translating ? <ActivityIndicator size="small" color={colors.stockDeep} /> : null}
+          <Txt weight={700} style={{ color: colors.stockDeep, fontSize: 14 }}>
+            {translating ? t('stock.translating') : t('stock.translateTo', { lang: t(to === 'te' ? 'stock.telugu' : 'stock.english') })}
+          </Txt>
+        </Pressable>
+        <Txt style={styles.hint}>{t('stock.bothWays')}</Txt>
+      </View>
+      {translateError ? (
+        <Txt weight={600} style={{ fontSize: 13, color: colors.danger }} accessibilityLiveRegion="polite">
+          {translateError}
+        </Txt>
+      ) : null}
+      <Field
+        label={t('stock.form.titleTe')}
+        value={values.title_te}
+        onChangeText={set('title_te')}
+        hint={t('stock.form.titleTeHint')}
+        maxLength={120}
+        check={checks.has('title_te')}
+      />
 
       <View style={styles.pair}>
-        <Field label={t('stock.form.fabric')} value={values.fabric} onChangeText={set('fabric')} maxLength={80} />
+        <Field label={t('stock.form.fabric')} value={values.fabric} onChangeText={set('fabric')} maxLength={80} check={checks.has('fabric')} />
         <View style={{ width: 130 }}>
           <Field
             label={t('stock.form.price')}
@@ -106,6 +164,7 @@ export function ModelFieldsForm({
             keyboardType="decimal-pad"
             error={errors.price}
             maxLength={12}
+            check={checks.has('price')}
           />
         </View>
       </View>
@@ -274,6 +333,18 @@ function SizesEditor({ colour, onChange }: { colour: NewColour; onChange: (c: Ne
 
 const styles = StyleSheet.create({
   pair: { flexDirection: 'row', gap: 12 },
+  translateRow: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: -4 },
+  translate: {
+    minHeight: 44,
+    paddingHorizontal: 14,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: colors.stock,
+    backgroundColor: '#FBE9DB',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
   hint: { fontSize: 12, color: colors.muted },
   suggest: { minHeight: 40, paddingHorizontal: 14, borderRadius: 999, backgroundColor: colors.chip, justifyContent: 'center' },
   colourCard: { backgroundColor: '#fff', borderWidth: 1, borderColor: colors.line, borderRadius: 16, padding: 12, gap: 10 },

@@ -97,7 +97,37 @@
     "permission": "Allow photo access in your phone settings to add photos.",
     "removePhoto": "Remove photo",
     "photoRemoved": "Photo removed",
-    "photoOf": "{{colour}} photo {{n}}"
+    "photoOf": "{{colour}} photo {{n}}",
+    "chooser": {
+      "title": "Add stock",
+      "how": "How do you want to add it?",
+      "best": "Best",
+      "soon": "Next update",
+      "a": "Photos for each colour",
+      "ad": "Add a colour, then its photos. Each colour keeps its own photos, so customers see the right one.",
+      "b": "One photo, many colours",
+      "bd": "Upload a collage like your WhatsApp posts. AI finds each colour and splits the photos. You check before saving.",
+      "c": "Paste a WhatsApp post",
+      "cd": "Brand, fabric, sizes and price are filled in for you. Yellow boxes mean \"please check\".",
+      "note": "AI only suggests. Nothing is saved until you tap Save."
+    },
+    "paste": {
+      "label": "WhatsApp post",
+      "placeholder": "Paste the post here",
+      "read": "Fill the form from this post",
+      "reading": "Reading the post…",
+      "done": "Filled from the post. Check the yellow boxes before saving.",
+      "nothing": "Nothing useful was found in this post. Fill the form yourself.",
+      "failed": "The AI could not read the post just now. Fill the form yourself or try again.",
+      "minOrder": "Minimum order in the post: {{count}} pieces"
+    },
+    "check": "check this",
+    "translateTo": "Translate to {{lang}}",
+    "translating": "Translating…",
+    "bothWays": "Works both ways",
+    "telugu": "Telugu",
+    "english": "English",
+    "translateFailed": "Could not translate just now. Type it yourself or try again."
   },
   "orders": {
     "title": "Orders"

@@ -74,6 +74,7 @@ class ModelFields(BaseModel):
 
 class ModelCreate(ModelFields):
     brand: str = Field(min_length=1, max_length=80)
+    raw_text: str | None = Field(default=None, max_length=4000)
     colours: list[ColourIn] = Field(default=[], max_length=40)
 
     @field_validator("brand")

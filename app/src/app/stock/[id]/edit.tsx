@@ -43,6 +43,7 @@ export default function EditModel() {
 function EditForm({ model }: { model: StockModel }) {
   const { t } = useTranslation();
   const [values, setValues] = useState<FormValues>(() => toValues(model));
+  const [checks, setChecks] = useState<Set<keyof FormValues>>(new Set());
   const [errors, setErrors] = useState<Partial<Record<keyof FormValues, string>>>({});
   const [failure, setFailure] = useState<string | null>(null);
   const update = useUpdateModel(model.id);
@@ -77,7 +78,16 @@ function EditForm({ model }: { model: StockModel }) {
         <Txt weight={700} style={styles.title} accessibilityRole="header">
           {t('stock.form.editTitle')}
         </Txt>
-        <ModelFieldsForm values={values} errors={errors} onChange={setValues} />
+        <ModelFieldsForm
+          values={values}
+          errors={errors}
+          onChange={(v, edited) => {
+            setValues(v);
+            if (edited) setChecks((c) => new Set([...c].filter((k) => k !== edited)));
+          }}
+          checks={checks}
+          onTranslated={(f) => setChecks((c) => new Set([...c, f]))}
+        />
         {failure ? (
           <View style={styles.notice} accessibilityRole="alert">
             <Txt weight={600} style={{ color: colors.danger, fontSize: 14 }}>

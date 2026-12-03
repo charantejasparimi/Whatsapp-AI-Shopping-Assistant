@@ -91,7 +91,7 @@ function settle(qc: QueryClient, m: StockModel) {
 export function useCreateModel() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (body: ModelFields & { colours: NewColour[] }) =>
+    mutationFn: (body: ModelFields & { colours: NewColour[]; raw_text?: string | null }) =>
       request<StockModel>('/stock/models', { method: 'POST', json: body }),
     onSuccess: (m) => settle(qc, m),
   });
