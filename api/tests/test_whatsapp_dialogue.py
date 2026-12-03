@@ -344,7 +344,7 @@ def test_position_beyond_results_asks():
     chat.script = Script(details("general", Reference(kind="position", position=2)))
     out = chat.say("The second one please")
     assert out.action == "clarify" and out.shown_product_ids == [] and out.option_product_ids == [1]
-    assert "only one item" in out.reply and "Adidas Cotton Hoodie" not in out.reply
+    assert "only one item" in out.reply and "Adidas Cotton Hoodie" in out.reply
 
 
 def test_ambiguous_details_clarifies_with_labels():
@@ -352,7 +352,7 @@ def test_ambiguous_details_clarifies_with_labels():
     chat.script = Script(details("general"))
     out = chat.say("tell me more")
     assert out.action == "clarify" and out.option_product_ids == [1, 2] and out.shown_product_ids == []
-    assert "Classic Formal Shirt" not in out.reply and "₹799" in out.reply
+    assert "Classic Formal Shirt" in out.reply and "₹799" in out.reply
     assert chat.state.pending.kind == "reference" and chat.state.pending.options == [1, 2]
     out = chat.say("2")
     assert out.shown_product_ids == [2] and chat.state.selected == 2
@@ -1008,3 +1008,29 @@ def test_failure_reply_never_suggests_reply_owner():
     chat.say("hmm maybe later then")
     out = chat.say("ok")
     assert not out.handover
+
+
+def test_choice_step_never_loops_for_basic_users():
+    """At the 1/2 step anything but an owner request starts the assistant, and the first
+    enquiry is combined with what the customer types next."""
+    seen = []
+
+    class Recorder:
+        async def __call__(self, req):
+            seen.append(req.message)
+            from app.whatsapp_types import InterpretResult
+
+            return InterpretResult(TurnAction(action="clarify", clarify_reason="unclear"))
+
+    from app.whatsapp_catalogue import FixtureCatalogue
+    from app.whatsapp_dialogue import handle_turn
+    from app.whatsapp_types import DialogueInput
+
+    state = DialogueState(language="tenglish", pending=Pending(kind="choice"), pending_enquiry="naku shirt kavali")
+    out = asyncio.run(handle_turn(DialogueInput("inka takkuva lo", "choice", state), FixtureCatalogue(inventory()), Recorder()))
+    assert out.stage == "assistant"
+    assert any("naku shirt kavali" in m and "inka takkuva lo" in m for m in seen)
+
+    state = DialogueState(language="tenglish", pending=Pending(kind="choice"))
+    out = asyncio.run(handle_turn(DialogueInput("ok", "choice", state), FixtureCatalogue(inventory()), Recorder()))
+    assert out.stage == "assistant" and out.reply == t("open_question", "tenglish")

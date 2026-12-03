@@ -545,24 +545,23 @@ def _single_colour(p: ProductFacts) -> str | None:
 
 
 def label(p: ProductFacts, lang: Language) -> str:
-    """Short label for clarification options, e.g. "blue Adidas hoodie ₹799".
-    Built from recorded facts only; never the full title unless nothing else identifies it."""
-    parts: list[str] = []
+    """Short label for options and captions, e.g. "Adidas Cotton Hoodie (blue) ₹799".
+    Uses the product's own name (as the customer sees it in lists), so the same item is never
+    called two different things in one chat."""
+    from app.whatsapp_catalogue import is_placeholder_title  # local: keeps this module light
+
+    words = _name(p, lang).split()
+    if is_placeholder_title(p.title_en) and (p.brand or p.category):
+        # A placeholder name ("item 7") means nothing to a customer: describe it instead.
+        words = [x for x in (p.brand, _category_name(p.category, lang) if p.category else t("item_noun", lang)) if x]
+    name = " ".join(words[:5]) + ("…" if len(words) > 5 else "")
     colour = _single_colour(p)
     if colour:
-        name = colour_name(colour, lang)
-        parts.append(name if lang == "te" else name.lower())
-    if p.brand:
-        parts.append(p.brand)
-    if p.category:
-        parts.append(_category_name(p.category, lang))
-    elif not p.brand:
-        parts.append(" ".join(_name(p, lang).split()[:3]))
-    else:
-        parts.append(t("item_noun", lang))
+        c = colour_name(colour, lang)
+        name = f"{name} ({c if lang == 'te' else c.lower()})"
     if p.price is not None:
-        parts.append(price(p))
-    return " ".join(parts)
+        name = f"{name} {price(p)}"
+    return name
 
 
 def _sizes(sizes: set[str] | list[str]) -> str:

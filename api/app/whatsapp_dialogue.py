@@ -457,7 +457,7 @@ async def _choice(inp: DialogueInput, catalogue: Catalogue, interpret: Interpret
         resolved_by = "model" if action else "fallback"
 
     if action is None:
-        return _out(t("choice_again", lang), "choice", state, "assistant_choice", "fallback", provider_error=provider_error)
+        return await _start_assistant(inp, state, catalogue, interpret, lang, None)
     if action.action == "owner_choice":
         return _handover(state, lang, resolved_by, provider_error=provider_error)
     if action.action == "language_choice" and action.language and (resolved_by == "rule" or mentions_language(text)):
@@ -499,8 +499,44 @@ async def _choice(inp: DialogueInput, catalogue: Catalogue, interpret: Interpret
                                reply_to_id=inp.reply_to_id, quoted_text=inp.quoted_text, is_forwarded=inp.is_forwarded)
         return await _assistant(follow, state, catalogue, interpret)
 
-    # greeting, thanks, clarify, unrelated, ...: ask again, nothing changes.
-    return _out(t("choice_again", lang), "choice", state, "assistant_choice", resolved_by, provider_error=provider_error)
+    # Anything else ("ok", "hi", "chupinchu", "inka takkuva lo", unclear text): the customer did
+    # not ask for the owner, so start the assistant instead of repeating the 1/2 menu. Basic
+    # users rarely answer menus; repeating one is the loop they get stuck in.
+    return await _start_assistant(inp, state, catalogue, interpret, lang, action)
+
+
+async def _start_assistant(
+    inp: DialogueInput,
+    state: DialogueState,
+    catalogue: Catalogue,
+    interpret: Interpreter,
+    lang: Language,
+    action: TurnAction | None,
+) -> DialogueOutput:
+    text = (inp.text or "").strip()
+    enquiry = (state.pending_enquiry or "").strip()
+    filler = (
+        not text
+        or text.isdigit()
+        or is_acknowledgement(text)
+        or greeting_or_thanks(text) is not None
+        or (action is not None and action.action in ("greeting", "thanks", "assistant_choice"))
+    )
+    if enquiry and not filler and norm(enquiry) != norm(text):
+        run = f"{enquiry}. {text}"  # "naku shirt kavali" + "inka takkuva lo"
+    elif enquiry:
+        run = enquiry
+    else:
+        run = "" if filler else text
+    state.pending_enquiry = None
+    state.pending = None
+    if state.language is None:
+        state.language = lang
+    if not run:
+        return _out(t("open_question", state.language), "assistant", state, "assistant_choice", "rule")
+    follow = DialogueInput(text=run[:500], stage="assistant", state=state, history=inp.history,
+                           reply_to_id=inp.reply_to_id, quoted_text=inp.quoted_text, is_forwarded=inp.is_forwarded)
+    return await _assistant(follow, state, catalogue, interpret)
 
 
 # --------------------------------------------------------------------------- 4. assistant

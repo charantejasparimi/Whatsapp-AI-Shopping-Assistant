@@ -160,12 +160,13 @@ def test_price_formatting():
 
 def test_label_is_short_and_uses_language_colour_names():
     one_colour = facts(variants=(Variant("blue", (("XL", 1),), None),))
-    assert label(one_colour, "en") == "blue Adidas hoodie ₹799"
-    assert label(one_colour, "tenglish") == "blue Adidas hoodie ₹799"
-    assert label(one_colour, "te") == "నీలం Adidas హూడీ ₹799"
-    assert label(HOODIE, "en") == "Adidas hoodie ₹799"  # two colours: none named
+    # The product's own name (as in result lists), so one item is never called two things.
+    assert label(one_colour, "en") == "Adidas cotton hoodie (blue) ₹799"
+    assert label(one_colour, "tenglish") == "Adidas cotton hoodie (blue) ₹799"
+    assert label(one_colour, "te").endswith("(నీలం) ₹799")
+    assert label(HOODIE, "en") == "Adidas cotton hoodie ₹799"  # two colours: none named
     incomplete = facts(category=None, title_en="item 7", variants=(Variant("blue", (("M", 1),), None),))
-    assert label(incomplete, "en") == "blue Adidas item ₹799"
+    assert label(incomplete, "en") == "Adidas item (blue) ₹799"  # placeholder name is described
 
 
 # ---- renders ----------------------------------------------------------------------------
@@ -278,10 +279,9 @@ def test_no_match_variants():
     assert "blue hoodie in size XL under ₹800" in plain
 
 
-def test_clarify_uses_labels_not_titles():
+def test_clarify_uses_short_product_names():
     text = render_clarify("ambiguous_reference", [HOODIE, SHIRT], "en")
-    assert text == "Do you mean 1) Adidas hoodie ₹799 or 2) Puma shirt ₹200?"
-    assert "Adidas cotton hoodie" not in text
+    assert text.startswith("Do you mean 1) Adidas cotton hoodie ₹799 or 2) ") and text.endswith("₹200?")
     assert "లేక" in render_clarify("ambiguous_reference", [HOODIE, SHIRT], "te")
     assert "only one item" in render_clarify("ambiguous_reference", [HOODIE], "en")
     assert render_clarify("missing_item", [], "en") == t("reference_unknown", "en")

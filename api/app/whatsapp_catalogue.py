@@ -367,7 +367,7 @@ async def diagnose_no_match(cat: Catalogue, f: Filters) -> FilterField | None:
     return None
 
 
-_PLACEHOLDER = re.compile(r"^(item|product|new item|untitled|test|-+|\d+)$", re.IGNORECASE)
+_PLACEHOLDER = re.compile(r"^(item|product|new item|untitled|test)( ?#?\d+)?$|^(-+|\d+)$", re.IGNORECASE)
 
 
 # Keyboard mashes typed as a title ("sdf", "yiu", "asdf"): one short word, every letter from a
