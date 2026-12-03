@@ -4,13 +4,14 @@ Stock is a tree: brand -> model -> colour -> sizes (with quantities). Every +/- 
 stock_movements so a wrong tap can be traced.
 """
 
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 
 from sqlalchemy import (
     BigInteger,
     Boolean,
     CheckConstraint,
+    Date,
     DateTime,
     ForeignKey,
     Index,
@@ -22,6 +23,7 @@ from sqlalchemy import (
     func,
     text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -175,3 +177,120 @@ class Photo(Base):
     source_collage_id: Mapped[int | None] = mapped_column(Integer)  # unused since the collage split was removed
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+# --- Orders: tailoring and printing ----------------------------------------------------------
+
+
+class Customer(Base):
+    __tablename__ = "customers"
+    __table_args__ = (
+        Index("customers_phone_key", "phone", unique=True, postgresql_where=text("phone IS NOT NULL")),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(80))
+    phone: Mapped[str | None] = mapped_column(String(15))  # 10-digit Indian mobile, digits only
+    address: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class Order(Base):
+    """A tailoring order (shirts, suits, wedding wear, alterations) or a printing order."""
+
+    __tablename__ = "orders"
+    __table_args__ = (
+        CheckConstraint("type IN ('tailoring', 'printing')", name="orders_type_check"),
+        CheckConstraint(
+            "status IN ('new', 'measuring', 'stitching', 'design', 'printing', 'ready', 'delivered')",
+            name="orders_status_check",
+        ),
+        CheckConstraint("total IS NULL OR total >= 0", name="orders_total_check"),
+        CheckConstraint("measure_unit IN ('in', 'cm')", name="orders_unit_check"),
+        Index("orders_type_status_idx", "type", "status"),
+        Index("orders_due_date_idx", "due_date"),
+        Index("orders_customer_idx", "customer_id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    type: Mapped[str] = mapped_column(String(10))
+    customer_id: Mapped[int] = mapped_column(ForeignKey("customers.id"))
+    title: Mapped[str] = mapped_column(String(120))
+    status: Mapped[str] = mapped_column(String(12), server_default="new")
+    due_date: Mapped[date | None] = mapped_column(Date)
+    total: Mapped[Decimal | None] = mapped_column(Numeric(10, 2))
+    colour: Mapped[str | None] = mapped_column(String(80))
+    notes: Mapped[str | None] = mapped_column(Text)
+    measurements: Mapped[dict | None] = mapped_column(JSONB)
+    measure_unit: Mapped[str] = mapped_column(String(2), server_default="in")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    customer: Mapped[Customer] = relationship(lazy="joined")
+    items: Mapped[list["OrderItem"]] = relationship(cascade="all, delete-orphan", lazy="selectin")
+    payments: Mapped[list["OrderPayment"]] = relationship(
+        order_by="OrderPayment.id", cascade="all, delete-orphan", lazy="selectin"
+    )
+    files: Mapped[list["OrderFile"]] = relationship(
+        order_by="OrderFile.sort, OrderFile.id", cascade="all, delete-orphan", lazy="selectin"
+    )
+    history: Mapped[list["OrderStatusHistory"]] = relationship(
+        order_by="OrderStatusHistory.id", cascade="all, delete-orphan", lazy="selectin"
+    )
+
+
+class OrderItem(Base):
+    """Printing quantities by size."""
+
+    __tablename__ = "order_items"
+    __table_args__ = (CheckConstraint("qty > 0", name="order_items_qty_check"),)
+
+    order_id: Mapped[int] = mapped_column(ForeignKey("orders.id", ondelete="CASCADE"), primary_key=True)
+    size_label: Mapped[str] = mapped_column(String(12), primary_key=True)
+    qty: Mapped[int] = mapped_column(Integer)
+
+
+class OrderPayment(Base):
+    """Advance and later payments. Advance is the sum; the balance is computed."""
+
+    __tablename__ = "order_payments"
+    __table_args__ = (
+        CheckConstraint("amount > 0", name="order_payments_amount_check"),
+        Index("order_payments_order_idx", "order_id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    order_id: Mapped[int] = mapped_column(ForeignKey("orders.id", ondelete="CASCADE"))
+    amount: Mapped[Decimal] = mapped_column(Numeric(10, 2))
+    note: Mapped[str | None] = mapped_column(String(80))
+    paid_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class OrderStatusHistory(Base):
+    __tablename__ = "order_status_history"
+    __table_args__ = (Index("order_status_history_order_idx", "order_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    order_id: Mapped[int] = mapped_column(ForeignKey("orders.id", ondelete="CASCADE"))
+    status: Mapped[str] = mapped_column(String(12))
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class OrderFile(Base):
+    """Reference photos and design files (images), uploaded like stock photos."""
+
+    __tablename__ = "order_files"
+    __table_args__ = (Index("order_files_order_idx", "order_id", "sort"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    order_id: Mapped[int] = mapped_column(ForeignKey("orders.id", ondelete="CASCADE"))
+    object_key: Mapped[str] = mapped_column(String(200))
+    thumb_key: Mapped[str] = mapped_column(String(200))
+    width: Mapped[int] = mapped_column(Integer)
+    height: Mapped[int] = mapped_column(Integer)
+    bytes: Mapped[int] = mapped_column(Integer)
+    sort: Mapped[int] = mapped_column(Integer, server_default="0")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

@@ -1,0 +1,174 @@
+# New changes, for testing
+
+This file lists what changed after the README was written (commit `009f4a8`), and how to test each change. Run the app and API as in [README.md](README.md):
+
+```bash
+npm run dev:api      # API on http://localhost:8000
+npm run dev:app      # Expo; press w for the browser
+```
+
+Test at phone size: Expo Go on a phone, or the browser at 375 px wide. Switch to **తెలుగు** at least once on every screen.
+
+| Commit | What |
+|---|---|
+| `b07bf49` | Stock dropdowns (who for, clothing type, fabric), optional brand, and the collage split. This came from another session; most of the collage was removed again in `656294f`. |
+| `656294f` | Photo-first Add stock: each photo can get a colour, or none. The chooser, WhatsApp-post paste and collage were removed. |
+| *(this commit)* | Orders: tailoring and printing orders, customers, payments (advance and balance), status steps, reference photos. |
+
+---
+
+## 1. Stock dropdowns (`b07bf49`)
+
+**What changed**
+- Stock has two tabs: **Stock items** and **Dropdowns**.
+- Dropdowns is where you add, rename (English/Telugu) and hide or show these lists:
+  - **Who is it for:** Men, Unisex.
+  - **Clothing type:** Inners, Shirts, T-shirts, Trousers, Hoodies, Tracks, Shorts, Raincoats, Jeans, Kurtas, Jackets, Sweatshirts.
+  - **Fabric:** Cotton, Polyester, Cotton blend, Linen, Denim, Viscose, Fleece, Loop knit, Hosiery, Nylon, Lycra.
+- Hidden choices stay on items that already use them.
+- Brand and code are optional now.
+- The stock list can filter by who it's for and by clothing type.
+- Database: migration `0005_stock_options`, already applied to Neon.
+- API: `GET/POST /stock/options`, `PATCH /stock/options/{id}`, and `audience_id` / `category_id` on models.
+
+**Test**
+1. **Dropdowns tab:** add a clothing type "Sweaters" / "స్వెటర్లు". Rename it, hide it, then show it again.
+2. **Add stock:** the new type appears in the Clothing type picker. A hidden type doesn't appear.
+3. **Picking a type:** choosing a clothing type fills an empty model name, and you can still change the name.
+4. **Fabric:** choose **Other** and type a one-off fabric. It is saved on the item, but it is not added to the dropdown.
+5. **Filter:** on the stock list, filter by Men or Unisex and by a clothing type. Only matching items show.
+
+## 2. Photo-first Add stock (`656294f`)
+
+**What the owner asked for:** no "How do you want to add it?" screen, no WhatsApp-post paste, and no collage. **Add stock** opens straight on photo upload, Flipkart style: each colour has its own photos (White 3, Green 2). When there's no time, photos can be saved without a colour.
+
+**What changed**
+- **Add stock** opens the **Add model** screen. The order is:
+  1. **Photos.** Tap **Add photos**. On a phone this offers camera or gallery, up to 20 at once; on the web it opens a file picker.
+     - Photos show at once and upload in the background, two at a time. Each tile shows a spinner, then ✓, or "Failed. Tap to retry". **×** removes a photo.
+     - Tap photos to select them. A bar shows "N photos selected · Clear · **Give colour**". Give colour opens the colour list, with **No colour** first.
+     - A summary row shows counts per colour, e.g. **No colour 1 · Green 2**. Tapping a chip selects that group.
+  2. **Details.** Who is it for, clothing type, brand and code (optional), model name (with **Translate**), fabric, price (empty means market price), and the low-stock alert.
+  3. **Sizes and pieces.** Optional and collapsible. There is one editor per colour used in the photos, plus **Add a colour without photos**.
+  4. **Save model.** It waits while photos upload ("Uploading 2 of 5 photos…") and won't save while an upload has failed. Only the model name is required.
+- **Product page**
+  - Colour chips show "N photos · M pcs". **No colour** comes first, with a dashed circle.
+  - Open a photo, then **Change colour** moves it to another colour. When the last photo leaves **No colour**, that group disappears by itself.
+  - **Add photo** works on any colour, including **No colour**.
+- **Removed:** the Add stock chooser, the WhatsApp-post paste screen, the collage screen and API, and Pillow. `POST /ai/whatsapp-parse` still exists in the API for the WhatsApp bot later, but no screen uses it.
+- **Fixed:** the Brand/Code and Fabric/Price rows no longer go off the right edge of a 375 px screen.
+
+**API changes**
+- A special colour key **`untagged`** means "No colour" (`రంగు ఇవ్వలేదు`, `#D8D3C7`). It is not in `GET /stock/palette`. Every colour in a model response has `untagged: true/false`, and the untagged colour is listed first.
+- `POST /stock/models` takes an optional `photos: [{upload_id, thumb_upload_id, width, height, colour_key}]`, up to 60. A `colour_key` of `null` or `"untagged"` means No colour.
+  - The server creates any colours it needs and attaches the photos in order, all in **one transaction**.
+  - A missing upload returns 409 and saves nothing. An unknown colour returns 422.
+- `POST /stock/models/{id}/photos` takes `{photos: [...]}` in the same shape, and adds photos to an existing model.
+- `POST /stock/photos/{id}/colour` takes `{key}` and moves a photo to another colour of the same model, creating the colour if needed.
+- The collage endpoints and `source_collage_id` are gone from responses. The database column stays, unused.
+
+**Test**
+1. Stock → **Add stock** opens **Add model** straight away, with no chooser screen.
+2. **Upload:** add 3 photos. All three show ✓ within a few seconds, and the summary says **No colour 3**.
+3. **Give colour:** select 2 photos → **Give colour** → Green. The summary shows **No colour 1 · Green 2**, and each tile's pill shows its colour.
+4. **Save without a colour:** leave 1 photo with no colour, type a model name, and tap **Save model**. The product page opens with chips **No colour (1 photo)** and **Green (2 photos)**.
+5. **Change colour:** open the No colour photo → **Change colour** → White. After it saves (reload if needed), the chips are **Green 2** and **White 1**, and **No colour** is gone.
+6. **Hurry path:** add a model with 3 photos and no colours. It saves, and all 3 are under **No colour**.
+7. **Sizes:** add a model with sizes for Green (L 3, XL 2). The product page shows them, and +/- works.
+8. **Required name:** tap **Save model** with an empty name. "Required" shows under the name and nothing is saved.
+9. **Failed upload:** go offline while photos upload. The tile shows "Failed. Tap to retry", and Save stays disabled until you retry or remove it.
+10. **Removed screens:** the WhatsApp-paste and collage screens can no longer be reached, and opening `/stock/add` doesn't show the chooser.
+11. **Telugu:** repeat steps 2–5 in Telugu. Every label is in Telugu, and nothing goes off the screen at 375 px.
+
+**Automated checks run**
+- Typecheck, lint and the web export pass.
+- API: 21 fast tests and 4 tests against Neon pass. The Neon tests cover create with photos, rollback on a missing upload, adding photos later, and moving them between colours.
+- Browser at 375×812: steps 1–5 above passed. Test data was deleted afterwards.
+
+## 3. Orders (this commit)
+
+**What it does:** the blue Orders side from the design. Tailoring covers shirts, pants, suits, sherwanis, blouses, kurtas, wedding dresses and alterations. Printing covers T-shirts, sports jerseys, polos and wedding shirt prints.
+
+**Defaults chosen (change them if the owner wants):**
+- **Tailoring steps:** New → Measuring → Stitching → Ready → Delivered.
+- **Printing steps:** New → Design → Printing → Ready → Delivered.
+- **Advance:** a list of payments, not one field. The advance is the sum of the payments, and the balance is the total minus that.
+
+**Screens**
+- **Orders list** (`/orders`)
+  - Header: "N tailoring orders open".
+  - Tabs: **Tailoring · n** / **Printing · n**.
+  - Search by name, phone or item.
+  - Each row shows the name, the item, "Due 10 Dec" (red **Overdue** when late), "₹x due" and a status pill.
+  - **New order** button. "Order archived · Undo" bar after an archive.
+- **New order** (`/orders/new`)
+  - **Type:** a Tailoring / Printing toggle.
+  - **Customer:** name, +91 phone and address. Typing 2+ letters or digits suggests earlier customers; tapping one reuses them. The same phone always reuses the same customer.
+  - **Order:**
+    - "What to make", with quick chips
+    - colour and details
+    - due date: chips for Today, 3 days, 1 week, 2 weeks, or typed as DD/MM/YYYY
+    - notes
+  - **Tailoring:** measurements in inches or cm. There are six default fields (Chest, Waist, Length, Shoulder, Sleeve, Neck), plus **Add measurement**.
+  - **Printing:** pieces by size (S, M, L, XL, 2XL, 3XL, or a custom size) with a total.
+  - **Reference photos and designs:** upload in the background, like the stock photos.
+  - **Money:** Total, Advance paid now, and a live "Balance ₹x".
+  - **Checks:** name and item are required, and the phone must be 10 digits starting 6–9. The advance can't be more than the total. Save waits for uploads to finish.
+- **Order page** (`/orders/{id}`)
+  - Customer name, then "Item · due date".
+  - **5-step bar:** tap a step to set the status. Going back a step asks first.
+  - Item, colour and notes, plus reference photos: add, full size, remove with Undo.
+  - Measurements, or pieces by size. Customer phone and address.
+  - **Total / Advance / Balance** tiles; Balance is red while money is owed.
+  - **Add payment**, with a "Full balance ₹x" shortcut. Each payment shows the date and "Advance" or its note, and can be removed with Undo.
+  - **Call** and **WhatsApp** buttons, shown only when there's a phone. WhatsApp opens `wa.me/91…` with a short message in the current language.
+  - **Edit** opens the same form, filled in, with **Archive order** at the bottom.
+- **Home:** the Orders card shows "N new" and, in bold, "N due this week" when they are above zero.
+
+**API (new)**
+- Database: migration `0006_orders`, already applied to Neon. Tables `customers`, `orders`, `order_items`, `order_payments`, `order_status_history` and `order_files`.
+- `GET /customers?q=` returns up to 10 matches by name or phone.
+- `GET /orders?type=tailoring|printing&q=&status=&open=true` lists orders. Overdue ones come first, then by due date.
+- `GET /orders/summary` returns `{tailoring_open, printing_open, new, due_this_week, to_collect}`.
+- `POST /orders` creates an order. It takes `{type, customer:{id?,name,phone?,address?}, title, due_date?, total?, colour?, notes?, measurements?, measure_unit?, items?, advance?, files?}`. All of it is saved in one transaction.
+- `GET /orders/{id}` and `PATCH /orders/{id}` read and edit an order.
+- `POST /orders/{id}/status {status}` must be a step of the order's type (422 otherwise). Every change is logged in the history.
+- `POST /orders/{id}/payments {amount, note?}` adds a payment. `POST /orders/payments/{id}/remove` and `/restore` take it back.
+- `POST /orders/{id}/files {files:[…]}` adds reference photos. `POST /orders/files/{id}/remove` and `/restore` take one back.
+- `POST /orders/{id}/archive` and `/restore`.
+- Money is in rupees. `paid` is the sum of payments that haven't been removed, and `balance = total − paid`.
+
+**Test**
+1. **New tailoring order:**
+   - Orders → **New order**, with Tailoring selected.
+   - Name "Test Ravi", phone 90000 00077, then tap the **Sherwani** chip and the **1 week** chip.
+   - Chest 40, Waist 34, Total 12000, Advance 4000.
+   - The form shows **Balance ₹8,000**. Tap **Save order**.
+2. **Order page:**
+   - It shows "Sherwani · due <date>" and step 1 **New** highlighted.
+   - The measurements show Chest 40 and Waist 34.
+   - The tiles show **₹12,000 / ₹4,000 / ₹8,000**, and the payments list has "₹4,000 · Advance".
+3. **Status:** tap **Stitching**. It's highlighted at once. Tap **New** again; it asks before moving back.
+4. **Payment:** **Add payment** → 3000 → Save. The sheet closes, and Advance shows **₹7,000** with Balance **₹5,000**. Remove that payment, and the balance goes back to ₹8,000; Undo brings it back.
+5. **List:** the Orders list (Tailoring tab) shows the row with **Stitching** and "**₹5,000 due**", and the tab says **Tailoring · 1**.
+6. **Printing order:** switch to Printing → New order → **T-shirt printing**. Add sizes M 10, L 12 and XL 2; the total says 24 pieces. Add a reference photo, then save. The order page shows the pieces by size and the photo, and the steps are New / Design / Printing / Ready / Delivered.
+7. **Customer reuse:** start a new order and type "Test" or "90000". The earlier customer is suggested, and tapping it fills the name, phone and address.
+8. **Overdue:** edit an order and set its due date to yesterday. The list shows it first, with a red **Overdue**.
+9. **Due this week:** an order that is new or due within 6 days shows on Home as "N new" or "N due this week".
+10. **Checks:** saving with no name or item, a 9-digit phone, or an advance above the total each shows an error and saves nothing.
+11. **Call / WhatsApp:** Call opens the dialler with +91…; WhatsApp opens a chat with a prefilled message. On an order with no phone, both buttons are hidden.
+12. **Archive:** Edit → **Archive order**. The list shows "Order archived · Undo", and Undo brings it back.
+13. **Telugu:** repeat 1–6 in Telugu. All labels, statuses and the WhatsApp message are in Telugu, and nothing goes off the screen at 375 px.
+
+**Automated checks run**
+- Typecheck, lint and the web export pass, and the English and Telugu files have the same keys.
+- API: 35 fast tests pass, and 10 order tests against Neon pass. The Neon tests cover create, customer reuse, steps, payments and balance, PATCH, list order and overdue, summary, archive, and a real photo upload.
+- Browser at 375×812: steps 1–5 and the list passed. Test data was deleted afterwards.
+
+## Known limits
+
+- **Speed from this laptop:** each database call to Neon takes about 0.7 s, so Save model and Change colour take 15–20 s here. The screen updates when the server answers; reload if you are unsure. On a server in US East (Ohio), next to Neon, this should be about a second.
+- **Not tried on a real phone yet:** the camera, gallery and the phone's own photo compression have only been tested in Expo web.
+- **No login:** anyone with the API address can change data. Add a shop key or PIN before deploying.
+- **Order statistics** (Phase 7) and **downloads** (Phase 8) are not built yet, so the Orders list has no Stats tab.
+- **Payment sheet closes slowly in the browser:** after saving a payment, the sheet's closing animation can take a moment on the web. Check that it closes on a phone.

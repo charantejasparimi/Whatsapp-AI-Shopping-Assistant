@@ -7,6 +7,7 @@ import { useTranslation } from 'react-i18next';
 import { BoxIcon, ChevronRight, ClipboardIcon } from '@/components/icons';
 import { LanguageSwitch } from '@/components/language-switch';
 import { Txt } from '@/components/txt';
+import { useOrderSummary } from '@/lib/orders';
 import { useSummary } from '@/lib/stock';
 import { colors } from '@/theme';
 
@@ -23,6 +24,13 @@ export default function Home() {
     ? [
         { label: t('home.pieces', { count: stock.pieces }) },
         ...(stock.low_models > 0 ? [{ label: t('home.low', { count: stock.low_models }), strong: true }] : []),
+      ]
+    : [];
+  const orders = useOrderSummary().data;
+  const orderChips = orders
+    ? [
+        ...(orders.new > 0 ? [{ label: t('home.newOrders', { count: orders.new }) }] : []),
+        ...(orders.due_this_week > 0 ? [{ label: t('home.dueWeek', { count: orders.due_this_week }), strong: true }] : []),
       ]
     : [];
 
@@ -57,6 +65,7 @@ export default function Home() {
         Icon={ClipboardIcon}
         title={t('home.orders')}
         subtitle={t('home.ordersSub')}
+        chips={orderChips}
       />
     </SafeAreaView>
   );
