@@ -1,0 +1,252 @@
+"""Catalogue tools without a database: FixtureCatalogue for behaviour, compiled SQL for the query."""
+
+import asyncio
+import json
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+from sqlalchemy.dialects import postgresql
+
+from app.whatsapp_catalogue import (
+    CATEGORY_ALIASES,
+    FixtureCatalogue,
+    build_search_query,
+    canonical_category,
+    category_matches,
+    diagnose_no_match,
+    eligible,
+    facts_from_fixture,
+    facts_from_model,
+    is_placeholder_title,
+    missing_fields,
+)
+from app.whatsapp_types import Filters, ProductFacts, Variant
+
+FIXTURE = Path(__file__).parent / "fixtures" / "whatsapp_conversations.json"
+INVENTORY = json.loads(FIXTURE.read_text())["inventory"]
+
+
+def run(coro):
+    return asyncio.run(coro)
+
+
+@pytest.fixture()
+def cat():
+    return FixtureCatalogue(INVENTORY)
+
+
+def ids(products):
+    return [p.id for p in products]
+
+
+def facts(**kw):
+    base = {
+        "id": 1, "title_en": "Item", "title_te": None, "brand": None, "category": None,
+        "audience": None, "fabric": None, "price": None, "archived": False,
+        "variants": (Variant("blue", (("M", 1),)),),
+    }
+    base.update(kw)
+    return ProductFacts(**base)
+
+
+# --- fixture parity -------------------------------------------------------------------------
+
+
+def test_hoodie_xl_blue_under_800(cat):
+    f = Filters(category="hoodie", brand="Adidas", size="XL", colour="blue", budget=800, audience="Men")
+    assert ids(run(cat.search(f))) == [1]
+    assert ids(run(cat.search(f.model_copy(update={"size": "M"})))) == []
+
+
+def test_shirt_m_under_300_excludes_tshirt_and_archived(cat):
+    found = ids(run(cat.search(Filters(category="shirt", size="M", budget=300))))
+    assert found == [2]
+    assert ids(run(cat.search(Filters(category="shirts")))) == [2]  # not 7 (T-shirt) or 6 (archived)
+
+
+def test_tshirt_and_jersey(cat):
+    assert ids(run(cat.search(Filters(category="t-shirt")))) == [7]
+    assert ids(run(cat.search(Filters(category="tee")))) == [7]
+
+
+def test_sweater_with_budget_has_unknown_price(cat):
+    assert ids(run(cat.search(Filters(category="sweater", budget=5000)))) == []
+    assert ids(run(cat.search(Filters(category="sweater")))) == [5]
+
+
+def test_raincoat_l_green(cat):
+    assert ids(run(cat.search(Filters(category="raincoat", size="L", colour="green")))) == [3]
+
+
+def test_out_of_stock_jeans_hidden(cat):
+    assert ids(run(cat.search(Filters(category="jeans")))) == []
+
+
+def test_missing_metadata_is_incomplete_not_a_match(cat):
+    f = Filters(category="shirt", brand="Adidas", size="M", colour="wine")
+    assert ids(run(cat.search(f))) == []
+    assert run(cat.incomplete_matches(f)) == 1
+    assert run(cat.incomplete_matches(Filters(brand="Adidas", size="M", colour="wine"))) == 0
+
+
+def test_newest_first_and_limit(cat):
+    found = ids(run(cat.search(Filters(), limit=3)))
+    assert found == [8, 7, 5]  # id 6 archived, 4 out of stock
+
+
+def test_get_keeps_order_and_includes_archived(cat):
+    got = run(cat.get([6, 99, 2]))
+    assert ids(got) == [6, 2]
+    assert got[0].archived
+
+
+def test_fixture_facts_normalise():
+    p = facts_from_fixture(INVENTORY[7])
+    assert p.category is None and p.audience is None and p.brand == "Adidas"
+    assert p.price == Decimal(200)
+    assert facts_from_fixture(INVENTORY[4]).price is None
+
+
+# --- categories -----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "raw,canon",
+    [
+        ("Hoodies", "hoodie"),
+        ("హూడీ", "hoodie"),
+        ("chokka", "shirt"),
+        ("చొక్కా", "shirt"),
+        ("T-shirts", "t-shirt"),
+        ("tshirt", "t-shirt"),
+        ("Jersey", "t-shirt"),
+        ("pant", "jeans"),
+        ("cheera", "saree"),
+        ("kurti", "kurta"),
+        ("rain coat", "raincoat"),
+        ("socks", None),
+        ("", None),
+    ],
+)
+def test_canonical_category(raw, canon):
+    assert canonical_category(raw) == canon
+
+
+def test_aliases_cover_plan_examples():
+    for c in ("hoodie", "shirt", "t-shirt", "jeans", "raincoat", "sweater", "saree", "kurta"):
+        assert c in CATEGORY_ALIASES
+
+
+def test_shirt_does_not_match_tshirt():
+    assert not category_matches(facts(category="T-shirts"), "shirt")
+    assert not category_matches(facts(title_en="Printed T-Shirt"), "shirt")
+    assert not category_matches(facts(title_en="Grey Tshirt"), "shirt")
+    assert not category_matches(facts(title_te="టీ షర్ట్"), "షర్ట్")
+    assert category_matches(facts(category="T-shirts"), "t-shirt")
+    assert category_matches(facts(title_en="Formal Shirt"), "shirt")
+    assert category_matches(facts(category="Shirts"), "chokka")
+    assert category_matches(facts(title_te="కాటన్ చొక్కా"), "shirt")
+    assert category_matches(facts(category="Hoodies"), "hoodie")
+    assert not category_matches(facts(title_en="Teen jacket"), "tee")
+
+
+def test_unknown_category_uses_raw_word():
+    assert category_matches(facts(title_en="Wool Socks"), "socks")
+    assert not category_matches(facts(title_en="Wool Scarf"), "socks")
+
+
+# --- eligible -------------------------------------------------------------------------------
+
+
+def test_eligible_rules():
+    p = facts(brand="Adidas Originals", audience="Men", fabric="Cotton blend", price=Decimal(500))
+    assert eligible(p, Filters(brand="adidas", audience="men", fabric="cotton", budget=500))
+    assert not eligible(p, Filters(budget=499))
+    assert not eligible(p, Filters(audience="Women"))
+    assert not eligible(facts(audience=None), Filters(audience="Men"))
+    assert not eligible(p, Filters(size="L"))
+    assert not eligible(p, Filters(colour="red"))
+    assert not eligible(facts(archived=True), Filters())
+    assert not eligible(facts(variants=(Variant("blue", (("M", 0),)),)), Filters())
+
+
+def test_eligible_size_normalised():
+    p = facts(variants=(Variant("black", (("2XL", 2),)),))
+    assert eligible(p, Filters(size="XXL"))
+
+
+# --- SQL ------------------------------------------------------------------------------------
+
+
+def compiled(f: Filters) -> str:
+    q = build_search_query(f)
+    return str(q.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}))
+
+
+def test_sql_mirrors_constraints():
+    sql = compiled(Filters(category="shirt", brand="Adidas", size="XXL", colour="blue", budget=800, audience="Men"))
+    assert "colour_sizes.qty" in sql
+    assert "archived_at IS NULL" in sql
+    assert "brands.name_en" in sql
+    assert "price <=" in sql
+    assert "colours.key = 'blue'" in sql
+    assert "'2XL'" in sql and "'XXL'" in sql
+    assert "stock_options.name_en" in sql
+    assert "ORDER BY models.updated_at DESC" in sql
+    assert "LIMIT 20" in sql
+    assert "%t-shirt%" not in sql  # coarse prefilter uses only shirt aliases
+
+
+def test_sql_escapes_like_wildcards():
+    params = build_search_query(Filters(brand="50%_off")).compile(dialect=postgresql.dialect()).params
+    assert "%50\\%\\_off%" in params.values()
+
+
+def test_sql_minimal():
+    sql = compiled(Filters())
+    assert "price <=" not in sql and "brands" not in sql
+    assert "colour_sizes.qty > 0" in sql
+
+
+def test_facts_from_model_without_db():
+    from types import SimpleNamespace as O
+
+    m = O(
+        id=9, title_en=" Polo ", title_te="", brand=O(name_en="Puma"), category=None, audience=O(name_en=""),
+        fabric="", price=Decimal("10.50"), archived_at=None,
+        colours=[O(key="red", sizes=[O(size_label="xxl", qty=2)], photos=[O(object_key="a.jpg")])],
+    )
+    p = facts_from_model(m)
+    assert (p.title_en, p.title_te, p.brand, p.category, p.audience, p.fabric) == ("Polo", None, "Puma", None, None, None)
+    assert p.variants[0].sizes == (("2XL", 2),) and p.variants[0].photo_key == "a.jpg"
+
+
+# --- diagnosis and readiness ----------------------------------------------------------------
+
+
+def test_diagnose_brand(cat):
+    f = Filters(brand="Adidas", budget=200, category="shirt")
+    assert run(cat.search(f)) == []
+    assert run(diagnose_no_match(cat, f)) == "brand"
+
+
+def test_diagnose_none(cat):
+    assert run(diagnose_no_match(cat, Filters(category="saree"))) is None
+
+
+@pytest.mark.parametrize("title", ["item", "Product", "new item", "UNTITLED", "test", "---", "123", "ab", "  ", None])
+def test_placeholder_titles(title):
+    assert is_placeholder_title(title)
+
+
+@pytest.mark.parametrize("title", ["Formal Shirt", "Tee", "Item 42 hoodie"])
+def test_real_titles(title):
+    assert not is_placeholder_title(title)
+
+
+def test_missing_fields():
+    assert missing_fields(facts_from_fixture(INVENTORY[7])) == ["category", "audience", "photo"]
+    assert missing_fields(facts_from_fixture(INVENTORY[4])) == ["price", "photo", "fabric"]
+    assert "sizes" in missing_fields(facts_from_fixture(INVENTORY[3]))
+    assert "title" in missing_fields(facts(title_en="item"))

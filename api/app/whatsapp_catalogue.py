@@ -1,0 +1,401 @@
+"""Read-only catalogue tools for the WhatsApp dialogue (version 2).
+
+Two catalogues share one exact predicate, `eligible()`:
+- `SqlCatalogue` runs a bounded, coarse SQL query and post-filters with `eligible()`;
+- `FixtureCatalogue` applies `eligible()` to the synthetic benchmark inventory.
+
+Nothing here writes. Facts are built from current values; missing values stay None.
+See docs/whatsapp-agent/v2-implementation-plan.md section 3.A.
+"""
+
+import re
+from collections.abc import Iterable, Sequence
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from typing import Any
+
+from sqlalchemy import Select, and_, func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from app.models import Brand, Colour, ColourSize, Model, StockOption
+from app.palette import normalize_size
+from app.whatsapp_types import Catalogue, FilterField, Filters, ProductFacts, Variant
+
+SQL_CANDIDATES = 20  # coarse SQL bound before the exact post-filter
+RELAX_ORDER: tuple[FilterField, ...] = ("brand", "budget", "colour", "size", "audience", "fabric")
+
+# --- Facts ----------------------------------------------------------------------------------
+
+
+def _clean(value: Any) -> str | None:
+    if value is None:
+        return None
+    s = str(value).strip()
+    return s or None
+
+
+def _name(option: Any) -> str | None:
+    return _clean(getattr(option, "name_en", None)) if option is not None else None
+
+
+def _load_options():
+    """Everything facts_from_model reads, loaded eagerly (async sessions cannot lazy-load)."""
+    return (
+        selectinload(Model.brand),
+        selectinload(Model.audience),
+        selectinload(Model.category),
+        selectinload(Model.colours).selectinload(Colour.sizes),
+        selectinload(Model.colours).selectinload(Colour.photos),
+    )
+
+
+def facts_from_model(m: Model) -> ProductFacts:
+    variants = []
+    for c in m.colours:
+        photos = getattr(c, "photos", None) or []
+        variants.append(
+            Variant(
+                colour_key=c.key,
+                sizes=tuple((normalize_size(s.size_label), int(s.qty or 0)) for s in c.sizes),
+                photo_key=photos[0].object_key if photos else None,
+            )
+        )
+    return ProductFacts(
+        id=m.id,
+        title_en=(m.title_en or "").strip(),
+        title_te=_clean(m.title_te),
+        brand=_name(m.brand),
+        category=_name(m.category),
+        audience=_name(m.audience),
+        fabric=_clean(m.fabric),
+        price=Decimal(m.price) if m.price is not None else None,
+        archived=m.archived_at is not None,
+        variants=tuple(variants),
+    )
+
+
+def facts_from_fixture(row: dict[str, Any]) -> ProductFacts:
+    """One inventory row of api/tests/fixtures/whatsapp_conversations.json.
+    Rows carry one colour ("colour" + "sizes"); a "colours" list of {key, sizes, photo} also works."""
+    colours = row.get("colours") or [{"key": row["colour"], "sizes": row.get("sizes") or {}, "photo": row.get("photo")}]
+    variants = tuple(
+        Variant(
+            colour_key=c["key"],
+            sizes=tuple((normalize_size(s), int(q)) for s, q in (c.get("sizes") or {}).items()),
+            photo_key=_clean(c.get("photo")),
+        )
+        for c in colours
+    )
+    price = row.get("price")
+    return ProductFacts(
+        id=int(row["id"]),
+        title_en=(row.get("title") or row.get("title_en") or "").strip(),
+        title_te=_clean(row.get("title_te")),
+        brand=_clean(row.get("brand")),
+        category=_clean(row.get("category")),
+        audience=_clean(row.get("audience")),
+        fabric=_clean(row.get("fabric")),
+        price=Decimal(str(price)) if price is not None else None,
+        archived=bool(row.get("archived")),
+        variants=variants,
+    )
+
+
+# --- Categories -----------------------------------------------------------------------------
+
+# canonical singular -> aliases (English plurals/variants, Tenglish, Telugu script)
+CATEGORY_ALIASES: dict[str, set[str]] = {
+    "hoodie": {"hoodies", "hoody", "hoodi", "hudi", "హూడీ", "హుడీ"},
+    "shirt": {"shirts", "shirtu", "chokka", "chokkalu", "చొక్కా", "చొక్కాలు", "షర్ట్", "షర్టు"},
+    "t-shirt": {"t-shirts", "tshirt", "tshirts", "t shirt", "tee", "tees", "jersey", "jerseys", "టీ షర్ట్", "టీషర్ట్", "జెర్సీ"},
+    "jeans": {"jean", "pant", "pants", "jeansu", "pantu", "జీన్స్", "ప్యాంట్", "ప్యాంటు"},
+    "raincoat": {"raincoats", "rain coat", "rain coats", "రెయిన్ కోట్", "రెయిన్‌కోట్"},
+    "sweater": {"sweaters", "swetter", "sweatshirt", "స్వెటర్"},
+    "saree": {"sarees", "sari", "saris", "cheera", "cheeralu", "చీర", "చీరలు"},
+    "kurta": {"kurtas", "kurti", "kurtis", "కుర్తా", "కుర్తీ"},
+}
+
+_SPACE = re.compile(r"\s+")
+
+
+def _norm(raw: str) -> str:
+    return _SPACE.sub(" ", raw.replace("‌", " ").strip().lower())
+
+
+def _singular(term: str) -> str:
+    if term.endswith("es") and len(term) > 4 and term[:-2] in CATEGORY_ALIASES:
+        return term[:-2]
+    if term.endswith("s") and len(term) > 3:
+        return term[:-1]
+    return term
+
+
+def canonical_category(raw: str | None) -> str | None:
+    """'Hoodies' -> 'hoodie', 'chokka' -> 'shirt', 'tee' -> 't-shirt'; unknown -> None."""
+    if not raw or not raw.strip():
+        return None
+    term = _norm(raw)
+    for candidate in (term, _singular(term)):
+        for canon, aliases in CATEGORY_ALIASES.items():
+            if candidate == canon or candidate in {_norm(a) for a in aliases}:
+                return canon
+    return None
+
+
+def _terms(cat: str) -> set[str]:
+    canon = canonical_category(cat)
+    if canon is None:
+        return {_singular(_norm(cat))}
+    return {canon} | {_norm(a) for a in CATEGORY_ALIASES[canon]}
+
+
+def _masked(text: str, terms: set[str], canon: str | None) -> str:
+    """Blank out longer aliases of *other* categories that contain one of our terms,
+    so 'shirt' does not hit 'T-shirt' / 'టీ షర్ట్'."""
+    for other, aliases in CATEGORY_ALIASES.items():
+        if other == canon:
+            continue
+        for a in sorted({other} | {_norm(x) for x in aliases}, key=len, reverse=True):
+            if any(t != a and t in a for t in terms):
+                text = text.replace(a, " ")
+    return text
+
+
+def _matches_text(text: str | None, terms: set[str], canon: str | None) -> bool:
+    if not text:
+        return False
+    hay = _masked(_norm(text), terms, canon)
+    for t in terms:
+        if re.search(r"(?<![a-z0-9-])" + re.escape(t) + r"(?:e?s)?(?![a-z0-9])", hay):
+            return True
+    return False
+
+
+def category_matches(p: ProductFacts, cat: str | None) -> bool:
+    """Category name or title contains the category on a word boundary ('shirt' != 'T-shirt')."""
+    if not cat or not cat.strip():
+        return True
+    canon = canonical_category(cat)
+    terms = _terms(cat)
+    return any(_matches_text(t, terms, canon) for t in (p.category, p.title_en, p.title_te))
+
+
+# --- The single exact predicate -------------------------------------------------------------
+
+
+def eligible(p: ProductFacts, f: Filters) -> bool:
+    if p.archived:
+        return False
+    if f.budget is not None and (p.price is None or p.price > Decimal(str(f.budget))):
+        return False
+    if f.audience and (not p.audience or p.audience.lower() != f.audience.strip().lower()):
+        return False
+    if f.brand and (not p.brand or f.brand.strip().lower() not in p.brand.lower()):
+        return False
+    if f.fabric and (not p.fabric or f.fabric.strip().lower() not in p.fabric.lower()):
+        return False
+    if f.category and not category_matches(p, f.category):
+        return False
+    return bool(p.available(f.size, f.colour))
+
+
+def _incomplete(p: ProductFacts, f: Filters) -> bool:
+    """Could match if a requested-but-unrecorded category/audience were filled in."""
+    missing_cat = bool(f.category) and p.category is None
+    missing_aud = bool(f.audience) and p.audience is None
+    if not (missing_cat or missing_aud) or eligible(p, f):
+        return False
+    relaxed = f.model_copy(
+        update={"category": None if missing_cat else f.category, "audience": None if missing_aud else f.audience}
+    )
+    return eligible(p, relaxed)
+
+
+# --- SQL ------------------------------------------------------------------------------------
+
+
+def _like(value: str) -> str:
+    return value.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _size_spellings(size: str) -> list[str]:
+    """Stored spellings that normalise to the requested size ('2XL' also matches 'XXL')."""
+    want = normalize_size(size)
+    out = {want}
+    m = re.fullmatch(r"([2-6])XL", want)
+    if m:
+        out.add("X" * int(m.group(1)) + "L")
+    return sorted(out)
+
+
+def _stock_clause(f: Filters):
+    size_conditions = [ColourSize.qty > 0]
+    if f.size:
+        size_conditions.append(func.upper(func.trim(ColourSize.size_label)).in_(_size_spellings(f.size)))
+    colour_conditions = [Colour.sizes.any(and_(*size_conditions))]
+    if f.colour:
+        colour_conditions.append(Colour.key == f.colour)
+    return Model.colours.any(and_(*colour_conditions))
+
+
+def _base_where(f: Filters, *, audience: bool = True) -> list:
+    where = [Model.archived_at.is_(None), _stock_clause(f)]
+    if f.budget is not None:
+        where += [Model.price.is_not(None), Model.price <= f.budget]
+    if f.brand:
+        where.append(Model.brand.has(Brand.name_en.ilike(f"%{_like(f.brand)}%", escape="\\")))
+    if f.fabric:
+        where.append(Model.fabric.ilike(f"%{_like(f.fabric)}%", escape="\\"))
+    if audience and f.audience:
+        where.append(Model.audience.has(StockOption.name_en.ilike(_like(f.audience), escape="\\")))
+    return where
+
+
+def build_search_query(f: Filters) -> Select:
+    """Coarse but bounded: every exact constraint except the word-boundary category test,
+    which `eligible()` applies afterwards."""
+    where = _base_where(f)
+    if f.category:
+        patterns = [f"%{_like(t)}%" for t in sorted(_terms(f.category))]
+        where.append(
+            or_(
+                *[Model.category.has(StockOption.name_en.ilike(p, escape="\\")) for p in patterns],
+                *[Model.title_en.ilike(p, escape="\\") for p in patterns],
+                *[Model.title_te.ilike(p, escape="\\") for p in patterns],
+            )
+        )
+    return (
+        select(Model)
+        .where(*where)
+        .options(*_load_options())
+        .order_by(Model.updated_at.desc(), Model.id.desc())
+        .limit(SQL_CANDIDATES)
+    )
+
+
+class SqlCatalogue:
+    def __init__(self, db: AsyncSession):
+        self.db = db
+
+    async def _facts(self, query: Select) -> list[ProductFacts]:
+        models = (await self.db.execute(query)).scalars().unique().all()
+        return [facts_from_model(m) for m in models]
+
+    async def search(self, f: Filters, limit: int = 3) -> list[ProductFacts]:
+        candidates = await self._facts(build_search_query(f))
+        return [p for p in candidates if eligible(p, f)][:limit]
+
+    async def get(self, ids: Sequence[int]) -> list[ProductFacts]:
+        if not ids:
+            return []
+        found = {p.id: p for p in await self._facts(select(Model).where(Model.id.in_(list(ids))).options(*_load_options()))}
+        return [found[i] for i in ids if i in found]
+
+    async def incomplete_matches(self, f: Filters) -> int:
+        missing = []
+        if f.category:
+            missing.append(Model.category_id.is_(None))
+        if f.audience:
+            missing.append(Model.audience_id.is_(None))
+        if not missing:
+            return 0
+        # Requested audience still applies to rows that do have one recorded.
+        where = _base_where(f, audience=False)
+        query = (
+            select(Model)
+            .where(*where, or_(*missing))
+            .options(*_load_options())
+            .order_by(Model.updated_at.desc(), Model.id.desc())
+            .limit(SQL_CANDIDATES)
+        )
+        return sum(1 for p in await self._facts(query) if _incomplete(p, f))
+
+
+# --- Fixtures -------------------------------------------------------------------------------
+
+
+def _fixture_updated_at(row: dict[str, Any]) -> datetime:
+    raw = row.get("updated_at")
+    if isinstance(raw, str):
+        dt = datetime.fromisoformat(raw)
+        return dt if dt.tzinfo else dt.replace(tzinfo=UTC)
+    # Same synthetic clock as the benchmark: datetime(2026, 1, id).
+    return datetime(2026, 1, 1, tzinfo=UTC) + timedelta(days=int(row["id"]) - 1)
+
+
+class FixtureCatalogue:
+    def __init__(self, rows: Iterable[dict[str, Any]]):
+        ordered = sorted(rows, key=lambda r: (_fixture_updated_at(r), int(r["id"])), reverse=True)
+        self.products: list[ProductFacts] = [facts_from_fixture(r) for r in ordered]
+        self._by_id = {p.id: p for p in self.products}
+
+    async def search(self, f: Filters, limit: int = 3) -> list[ProductFacts]:
+        return [p for p in self.products if eligible(p, f)][:limit]
+
+    async def get(self, ids: Sequence[int]) -> list[ProductFacts]:
+        return [self._by_id[i] for i in ids if i in self._by_id]
+
+    async def incomplete_matches(self, f: Filters) -> int:
+        return sum(1 for p in self.products if _incomplete(p, f))
+
+
+# --- Diagnosis and readiness ----------------------------------------------------------------
+
+
+async def diagnose_no_match(cat: Catalogue, f: Filters) -> FilterField | None:
+    """After a zero-result search: the first constraint (brand, budget, colour, size, audience,
+    fabric) whose removal alone gives results. At most six extra searches."""
+    for field in RELAX_ORDER:
+        if getattr(f, field) is None:
+            continue
+        if await cat.search(f.model_copy(update={field: None}), limit=1):
+            return field
+    return None
+
+
+_PLACEHOLDER = re.compile(r"^(item|product|new item|untitled|test|-+|\d+)$", re.IGNORECASE)
+
+
+def is_placeholder_title(title: str | None) -> bool:
+    t = _SPACE.sub(" ", (title or "").strip())
+    return len(t) < 3 or bool(_PLACEHOLDER.match(t))
+
+
+def missing_fields(p: ProductFacts) -> list[str]:
+    """Readiness codes for one product: what the assistant cannot state or match on."""
+    missing = []
+    if is_placeholder_title(p.title_en):
+        missing.append("title")
+    if p.category is None:
+        missing.append("category")
+    if p.audience is None:
+        missing.append("audience")
+    if p.price is None:
+        missing.append("price")
+    if not p.available():
+        missing.append("sizes")
+    if not any(v.photo_key for v in p.variants):
+        missing.append("photo")
+    if p.fabric is None:
+        missing.append("fabric")
+    return missing
+
+
+async def readiness(db: AsyncSession, limit: int = 50) -> list[dict[str, Any]]:
+    """Non-archived models with something missing, newest first. Reports only; never writes."""
+    query = (
+        select(Model)
+        .where(Model.archived_at.is_(None))
+        .options(*_load_options())
+        .order_by(Model.updated_at.desc(), Model.id.desc())
+    )
+    out: list[dict[str, Any]] = []
+    for m in (await db.execute(query)).scalars().unique().all():
+        p = facts_from_model(m)
+        missing = missing_fields(p)
+        if missing:
+            out.append({"id": p.id, "title": p.title_en, "missing": missing})
+            if len(out) >= limit:
+                break
+    return out

@@ -1,0 +1,681 @@
+"""Server-side reply rendering for the WhatsApp assistant (version 2).
+
+The language model never writes customer-facing text. It only picks a typed action; these
+pure functions turn verified catalogue facts (ProductFacts) into short replies in English,
+Telugu (script) or Tenglish (Telugu in Latin letters).
+
+Rules kept here:
+- one or two short sentences plus at most three compact product lines;
+- at most one question per reply;
+- prices, fabrics, sizes and colours come only from ProductFacts; a missing fact is named as
+  not recorded with an owner offer, never guessed;
+- handover text never promises that the owner is available right away.
+
+No database, network or AI calls. See docs/whatsapp-agent/v2-implementation-plan.md §3.B.
+"""
+
+from decimal import Decimal
+
+from app.palette import COLOUR_INFO, UNTAGGED, size_sort
+from app.whatsapp_types import (
+    ClarifyReason,
+    DetailTopic,
+    FilterField,
+    Filters,
+    Language,
+    PolicyTopic,
+    ProductFacts,
+    ServiceFields,
+    Variant,
+)
+
+# Every key has en, te (Telugu script) and tenglish (Telugu in Latin letters).
+# Slots use str.format; values are inserted verbatim (never re-formatted).
+TEMPLATES: dict[str, dict[Language, str]] = {
+    # ---- onboarding -------------------------------------------------------------------
+    # One fixed bilingual text: the language is not known yet.
+    "welcome_language": dict.fromkeys(
+        ("en", "te", "tenglish"),
+        "Namaskaram! Welcome to our shop. Which language do you prefer?\n"
+        "1 — తెలుగు\n2 — English\n3 — Tenglish (Telugu in English letters)\n"
+        "Type normally, no commands needed.",
+    ),
+    "language_again": dict.fromkeys(
+        ("en", "te", "tenglish"),
+        "Please choose a language / భాష ఎంచుకోండి:\n"
+        "1 — తెలుగు\n2 — English\n3 — Tenglish (Telugu in English letters)",
+    ),
+    "choice": {
+        "en": "Sure, let's continue in English. I'm the shop's automated shopping assistant. "
+        "Who would you like to talk to?\n1 — Shopping assistant\n2 — Shop owner",
+        "te": "సరే, తెలుగులో మాట్లాడుకుందాం. నేను షాప్ ఆటోమేటెడ్ షాపింగ్ అసిస్టెంట్‌ని. "
+        "ఎవరితో మాట్లాడాలి?\n1 — షాపింగ్ అసిస్టెంట్\n2 — షాప్ ఓనర్",
+        "tenglish": "Sare, Tenglish lo maatladukundam. Nenu automated shopping assistant-ni. "
+        "Shopping assistant help kavala, owner tho maatladala?\n1 — Assistant\n2 — Owner",
+    },
+    "choice_again": {
+        "en": "Please reply 1 for the shopping assistant or 2 for the shop owner.",
+        "te": "షాపింగ్ అసిస్టెంట్ కోసం 1, షాప్ ఓనర్ కోసం 2 పంపండి.",
+        "tenglish": "Shopping assistant kosam 1, owner kosam 2 pampandi.",
+    },
+    "open_question": {
+        "en": "What are you looking for today? You can tell me the clothing type, size or budget.",
+        "te": "ఈరోజు ఏం చూస్తున్నారు? దుస్తుల రకం, సైజు లేదా బడ్జెట్ చెప్పవచ్చు.",
+        "tenglish": "Em dresses choostunnaru? Type, size leda budget cheppochu.",
+    },
+    # Acknowledges the handover; never promises the owner is available right away.
+    "handover": {
+        "en": "Okay, I'll leave this chat with the shop owner. They will reply here when they can.",
+        "te": "సరే, ఈ చాట్‌ను షాప్ ఓనర్‌కి వదిలేస్తాను. వారు వీలైనప్పుడు ఇక్కడే సమాధానం ఇస్తారు.",
+        "tenglish": "Sare, ee chat-ni shop owner-ki vadilestanu. Veelainappudu vaaru ikkade reply istaru.",
+    },
+    "greeting_active": {
+        "en": "Hi again! What would you like to see?",
+        "te": "మళ్లీ నమస్కారం! ఏం చూడాలనుకుంటున్నారు?",
+        "tenglish": "Hi andi! Inka em choodalanukuntunnaru?",
+    },
+    "thanks": {
+        "en": "You're welcome! Message me any time you need something.",
+        "te": "ధన్యవాదాలు! ఇంకేమైనా కావాలంటే మెసేజ్ చేయండి.",
+        "tenglish": "Thanks andi! Inka emaina kavalante message cheyyandi.",
+    },
+    "language_switched": {
+        "en": "Sure, I'll reply in English from now on.",
+        "te": "సరే, ఇకపై తెలుగులో సమాధానం ఇస్తాను.",
+        "tenglish": "Sare, ika nunchi Tenglish lo reply istanu.",
+    },
+    # ---- results ---------------------------------------------------------------------
+    "results_intro_one": {
+        "en": "This is in stock:",
+        "te": "ఇది స్టాక్‌లో ఉంది:",
+        "tenglish": "Idi stock lo undi:",
+    },
+    "results_intro_many": {
+        "en": "These are in stock:",
+        "te": "ఇవి స్టాక్‌లో ఉన్నాయి:",
+        "tenglish": "Ivi stock lo unnayi:",
+    },
+    "price_owner": {
+        "en": "price: owner confirms",
+        "te": "ధర: ఓనర్ నిర్ధారిస్తారు",
+        "tenglish": "price: owner confirm chestaru",
+    },
+    "ask_size": {"en": "Which size do you need?", "te": "ఏ సైజు కావాలి?", "tenglish": "E size kavali?"},
+    "ask_colour": {
+        "en": "Which colour do you like?",
+        "te": "ఏ రంగు కావాలి?",
+        "tenglish": "E colour kavali?",
+    },
+    "ask_photo_or_details": {
+        "en": "Would you like its photo or more details?",
+        "te": "ఫోటో కావాలా, ఇంకా వివరాలు కావాలా?",
+        "tenglish": "Photo kavala, inka details kavala?",
+    },
+    "ask_which": {
+        "en": "Which one would you like to know more about?",
+        "te": "వీటిలో దేని గురించి ఇంకా తెలుసుకోవాలి?",
+        "tenglish": "Vatilo dheni gurinchi inka telusukovali?",
+    },
+    # ---- details ---------------------------------------------------------------------
+    "details_general": {
+        "en": "{name} — {price}. Available: {stock}.",
+        "te": "{name} — {price}. అందుబాటులో: {stock}.",
+        "tenglish": "{name} — {price}. Available: {stock}.",
+    },
+    "fabric_recorded": {
+        "en": "Fabric is recorded as {fabric}.",
+        "te": "ఫ్యాబ్రిక్ {fabric}గా నమోదైంది.",
+        "tenglish": "{fabric} ani record chesaru.",
+    },
+    "fabric_not_recorded": {
+        "en": "Fabric isn't recorded.",
+        "te": "ఫ్యాబ్రిక్ నమోదు కాలేదు.",
+        "tenglish": "Fabric record cheyyaledu.",
+    },
+    "details_price": {
+        "en": "{name} is listed at {price}.",
+        "te": "{name} ధర {price}.",
+        "tenglish": "{name} listed price {price}.",
+    },
+    "details_fabric": {
+        "en": "{name} is recorded as {fabric}. Stretch, fit and care details aren't recorded.",
+        "te": "{name} ఫ్యాబ్రిక్ {fabric}గా నమోదైంది. స్ట్రెచ్, ఫిట్, కేర్ వివరాలు నమోదు కాలేదు.",
+        "tenglish": "{name} {fabric} ani record chesaru. Stretch, fit, care details levu.",
+    },
+    "details_sizes": {
+        "en": "{name} is available in sizes {sizes}.",
+        "te": "{name} {sizes} సైజుల్లో అందుబాటులో ఉంది.",
+        "tenglish": "{name} {sizes} sizes lo undi.",
+    },
+    "details_colours": {
+        "en": "{name} is available in {colours}.",
+        "te": "{name} {colours} రంగుల్లో అందుబాటులో ఉంది.",
+        "tenglish": "{name} {colours} colours lo undi.",
+    },
+    "details_availability": {
+        "en": "Current stock of {name}: {stock}. Items aren't reserved until the owner confirms.",
+        "te": "{name} ప్రస్తుత స్టాక్: {stock}. ఓనర్ నిర్ధారించే వరకు రిజర్వ్ కాదు.",
+        "tenglish": "{name} current stock: {stock}. Owner confirm chese varaku reserve kaadu.",
+    },
+    "availability_size_yes": {
+        "en": "{name} is in stock in size {size}: {colours}.",
+        "te": "{name} {size} సైజు స్టాక్‌లో ఉంది: {colours}.",
+        "tenglish": "{name} {size} size stock lo undi: {colours}.",
+    },
+    "availability_size_no": {
+        "en": "{name} isn't in stock in size {size}. Available sizes: {sizes}.",
+        "te": "{name} {size} సైజు స్టాక్‌లో లేదు. ఉన్న సైజులు: {sizes}.",
+        "tenglish": "{name} {size} size stock lo ledu. Unna sizes: {sizes}.",
+    },
+    "details_photo": {
+        "en": "Here is the photo of {name}.",
+        "te": "{name} ఫోటో ఇదిగో.",
+        "tenglish": "Idigo {name} photo.",
+    },
+    "no_longer_available": {
+        "en": "{name} is no longer available. Would you like to see other options?",
+        "te": "{name} ఇప్పుడు అందుబాటులో లేదు. వేరే ఆప్షన్లు చూపించనా?",
+        "tenglish": "{name} ippudu available ledu. Vere options chupinchana?",
+    },
+    "missing_fact": {
+        "en": "I don't have the {fact} recorded for {name}. Would you like the owner to check?",
+        "te": "{name} {fact} నమోదు కాలేదు. ఓనర్‌తో చెక్ చేయించుకోవాలా?",
+        "tenglish": "{name} {fact} record cheyyaledu. Owner tho check cheyinchala?",
+    },
+    "fact_price": {"en": "price", "te": "ధర", "tenglish": "price"},
+    "fact_fabric": {"en": "fabric", "te": "ఫ్యాబ్రిక్", "tenglish": "fabric"},
+    "fact_measurements": {"en": "measurements", "te": "కొలతలు", "tenglish": "measurements"},
+    "fact_photo": {"en": "photo", "te": "ఫోటో", "tenglish": "photo"},
+    "fact_sizes": {"en": "size counts", "te": "సైజు వివరాలు", "tenglish": "size details"},
+    # ---- no match --------------------------------------------------------------------
+    "no_match": {
+        "en": "I couldn't find an in-stock match for {summary}. Would you like to change a detail?",
+        "te": "{summary} కి సరిపోయే స్టాక్ దొరకలేదు. ఏదైనా వివరం మార్చాలా?",
+        "tenglish": "{summary} ki match ayye stock dorakaledu. Edaina detail marchala?",
+    },
+    "no_match_blocking": {
+        "en": "I couldn't confirm a match. Is {constraint} required, or can I show {others}{scope}?",
+        "te": "సరిపోయేది నిర్ధారించలేకపోయాను. {constraint} తప్పనిసరిగా కావాలా, లేక {scope}{others} చూపించనా?",
+        "tenglish": "Match confirm cheyyalekapoyanu. {constraint} tappakunda kavala, leka {scope}{others} chupinchana?",
+    },
+    "incomplete_metadata": {
+        "en": "I have {subject} recorded, but its clothing type is missing. "
+        "Would you like the owner to confirm it?",
+        "te": "{subject} ఉంది, కానీ అది ఏ రకం దుస్తులో నమోదు కాలేదు. ఓనర్‌తో నిర్ధారించుకోవాలా?",
+        "tenglish": "{subject} undi, kani adi e rakam dress-o record cheyyaledu. Owner tho confirm cheyinchala?",
+    },
+    "subject_brand": {
+        "en": "{article} {brand}-labelled item",
+        "te": "{brand} పేరుతో ఒక ఐటెమ్",
+        "tenglish": "{brand} peru tho oka item",
+    },
+    "subject_any": {
+        "en": "a possibly matching item",
+        "te": "సరిపోయే అవకాశం ఉన్న ఒక ఐటెమ్",
+        "tenglish": "match ayye avakasam unna oka item",
+    },
+    "constraint_size": {"en": "size {size}", "te": "{size} సైజు", "tenglish": "{size} size"},
+    "constraint_budget": {
+        "en": "the {price} limit",
+        "te": "{price} బడ్జెట్",
+        "tenglish": "{price} budget",
+    },
+    "others_brand": {"en": "other brands", "te": "వేరే బ్రాండ్లు", "tenglish": "vere brands"},
+    "others_colour": {"en": "other colours", "te": "వేరే రంగులు", "tenglish": "vere colours"},
+    "others_size": {"en": "other sizes", "te": "వేరే సైజులు", "tenglish": "vere sizes"},
+    "others_audience": {"en": "other sections", "te": "ఇతర విభాగాలు", "tenglish": "vere sections"},
+    "others_fabric": {"en": "other fabrics", "te": "వేరే ఫ్యాబ్రిక్‌లు", "tenglish": "vere fabrics"},
+    "others_category": {"en": "other clothing", "te": "వేరే దుస్తులు", "tenglish": "vere dresses"},
+    "others_budget": {
+        "en": "options above {price}",
+        "te": "{price} కంటే ఎక్కువ ధర ఉన్నవి",
+        "tenglish": "{price} kante ekkuva unnavi",
+    },
+    "scope_budget": {"en": " within {price}", "te": "{price} లోపు ", "tenglish": "{price} lopu "},
+    "summary_items": {"en": "clothing", "te": "దుస్తులు", "tenglish": "dresses"},
+    "summary_audience": {"en": "for {audience}", "te": "{audience} కోసం", "tenglish": "{audience} kosam"},
+    "summary_size": {"en": "in size {size}", "te": "{size} సైజులో", "tenglish": "{size} size lo"},
+    "summary_fabric": {"en": "in {fabric}", "te": "{fabric} ఫ్యాబ్రిక్‌లో", "tenglish": "{fabric} lo"},
+    "summary_budget": {"en": "under {price}", "te": "{price} లోపు", "tenglish": "{price} lopu"},
+    # ---- clarification ---------------------------------------------------------------
+    "clarify_unclear": {
+        "en": "I didn't understand that. What clothing are you looking for?",
+        "te": "అది నాకు అర్థం కాలేదు. ఏ దుస్తులు కావాలో చెప్పగలరా?",
+        "tenglish": "Adi naaku ardham kaaledu. E dress kavalo cheppagalara?",
+    },
+    "clarify_which": {
+        "en": "Do you mean {choices}?",
+        "te": "మీరు అడిగేది {choices} గురించా?",
+        "tenglish": "Meeru adigedi {choices} gurinchaa?",
+    },
+    "or_word": {"en": "or", "te": "లేక", "tenglish": "leka"},
+    "reference_unknown": {
+        "en": "I'm not sure which item you mean. Please tell me its name or clothing type.",
+        "te": "మీరు ఏ ఐటెమ్ గురించి అడుగుతున్నారో తెలియలేదు. దాని పేరు లేదా రకం చెప్పండి.",
+        "tenglish": "Meeru e item gurinchi adugutunnaro teliyaledu. Daani peru leda type cheppandi.",
+    },
+    "only_one_result": {
+        "en": "I showed only one item: {label}. Do you mean that one?",
+        "te": "నేను ఒక్క ఐటెమ్ మాత్రమే చూపించాను: {label}. అదేనా?",
+        "tenglish": "Nenu okka item matrame chupinchanu: {label}. Adena?",
+    },
+    "item_noun": {"en": "item", "te": "ఐటెమ్", "tenglish": "item"},
+    # ---- services ----------------------------------------------------------------------
+    "service_noted": {"en": "Noted: {fields}.", "te": "నమోదు చేశాను: {fields}.", "tenglish": "Note chesanu: {fields}."},
+    "service_kind_printing": {"en": "printing", "te": "ప్రింటింగ్", "tenglish": "printing"},
+    "service_kind_tailoring": {"en": "tailoring", "te": "టైలరింగ్", "tenglish": "tailoring"},
+    "service_kind_custom": {"en": "custom order", "te": "కస్టమ్ ఆర్డర్", "tenglish": "custom order"},
+    "service_field_design": {"en": "design {value}", "te": "డిజైన్ {value}", "tenglish": "design {value}"},
+    "service_field_quantity": {"en": "{value} pieces", "te": "{value} పీసులు", "tenglish": "{value} pieces"},
+    "service_field_sizes": {"en": "sizes {value}", "te": "సైజులు {value}", "tenglish": "sizes {value}"},
+    "service_field_date": {"en": "needed by {value}", "te": "{value} కి కావాలి", "tenglish": "{value} ki kavali"},
+    "service_ask_kind": {
+        "en": "Is it printing, tailoring or a custom order?",
+        "te": "ప్రింటింగా, టైలరింగా, లేక కస్టమ్ ఆర్డరా?",
+        "tenglish": "Printing aa, tailoring aa, leka custom order aa?",
+    },
+    "service_ask_design": {
+        "en": "What design or style do you want?",
+        "te": "ఏ డిజైన్ కావాలి?",
+        "tenglish": "E design kavali?",
+    },
+    "service_ask_quantity": {
+        "en": "How many pieces do you need?",
+        "te": "ఎన్ని పీసులు కావాలి?",
+        "tenglish": "Enni pieces kavali?",
+    },
+    "service_ask_sizes": {
+        "en": "Which sizes do you need?",
+        "te": "ఏ సైజులు కావాలి?",
+        "tenglish": "E sizes kavali?",
+    },
+    "service_ask_date": {
+        "en": "By what date do you need it?",
+        "te": "ఏ తేదీకి కావాలి?",
+        "tenglish": "E date ki kavali?",
+    },
+    "service_complete": {
+        "en": "I've noted these details for the owner.",
+        "te": "ఈ వివరాలు ఓనర్ కోసం నమోదు చేశాను.",
+        "tenglish": "Ee details owner kosam note chesanu.",
+    },
+    "service_owner_confirms": {
+        "en": "The owner confirms the price and date.",
+        "te": "ధర, తేదీని ఓనర్ నిర్ధారిస్తారు.",
+        "tenglish": "Price, date owner confirm chestaru.",
+    },
+    # ---- policy and scope -------------------------------------------------------------
+    "discount_unknown": {
+        "en": "The listed price is {price}; I can't confirm a discount. Would you like the owner to check?",
+        "te": "లిస్ట్ ధర {price}; డిస్కౌంట్‌ను నేను నిర్ధారించలేను. ఓనర్‌తో చెక్ చేయించాలా?",
+        "tenglish": "Listed price {price}; discount nenu confirm cheyyalenu. Owner tho check cheyinchala?",
+    },
+    "policy_unknown": {
+        "en": "I don't have the shop's {topic} details recorded. Would you like the owner to answer?",
+        "te": "షాప్ {topic} వివరాలు నా దగ్గర నమోదు కాలేదు. ఓనర్‌ను అడగమంటారా?",
+        "tenglish": "Shop {topic} details naa daggara record cheyyaledu. Owner ni adagamantara?",
+    },
+    "topic_discount": {"en": "discount", "te": "డిస్కౌంట్", "tenglish": "discount"},
+    "topic_delivery": {"en": "delivery", "te": "డెలివరీ", "tenglish": "delivery"},
+    "topic_returns": {"en": "returns", "te": "రిటర్న్", "tenglish": "returns"},
+    "topic_payment": {"en": "payment", "te": "పేమెంట్", "tenglish": "payment"},
+    "topic_location": {"en": "location", "te": "అడ్రస్", "tenglish": "location"},
+    "topic_hours": {"en": "opening hours", "te": "సమయాల", "tenglish": "timings"},
+    "topic_other": {"en": "policy", "te": "పాలసీ", "tenglish": "policy"},
+    "unrelated": {
+        "en": "I can only help with our shop's clothing, printing and custom orders.",
+        "te": "మా షాప్ దుస్తులు, ప్రింటింగ్, కస్టమ్ ఆర్డర్ల విషయంలో మాత్రమే సహాయం చేయగలను.",
+        "tenglish": "Nenu ma shop clothes, printing, custom orders gurinchi matrame help cheyagalanu.",
+    },
+    # ---- media and failures (V1 is text only) -----------------------------------------
+    "media_photo": {
+        "en": "Photo matching isn't available yet. Please describe the item, size or colour you want.",
+        "te": "ఫోటో గుర్తింపు ఇంకా అందుబాటులో లేదు. కావాల్సిన దుస్తులు, సైజు లేదా రంగు టెక్స్ట్‌లో చెప్పండి.",
+        "tenglish": "Photo matching inka available ledu. Kavalsina item, size leda colour text lo cheppandi.",
+    },
+    "media_voice": {
+        "en": "Voice messages aren't supported yet. Please type your request.",
+        "te": "వాయిస్ మెసేజ్‌లు ఇంకా సపోర్ట్ కావు. దయచేసి టైప్ చేసి పంపండి.",
+        "tenglish": "Voice messages inka support kaavu. Dayachesi type chesi pampandi.",
+    },
+    "media_video": {
+        "en": "Videos aren't supported yet. Please type what you're looking for.",
+        "te": "వీడియోలు ఇంకా సపోర్ట్ కావు. ఏం కావాలో టైప్ చేసి పంపండి.",
+        "tenglish": "Videos inka support kaavu. Em kavalo type chesi pampandi.",
+    },
+    "media_document": {
+        "en": "I can't read documents in this version. Please type your clothing enquiry here.",
+        "te": "ఈ వెర్షన్‌లో డాక్యుమెంట్లు చదవలేను. మీ దుస్తుల వివరాలు ఇక్కడ టైప్ చేయండి.",
+        "tenglish": "Ee version lo documents chadavalenu. Mee dress details ikkade type cheyyandi.",
+    },
+    "temporary_failure": {
+        "en": "Sorry, I couldn't check that just now. Please try again in a moment, or reply owner for the shop owner.",
+        "te": "క్షమించండి, ఇప్పుడు చెక్ చేయలేకపోయాను. కాసేపటి తర్వాత మళ్లీ ప్రయత్నించండి, లేదా ఓనర్ అని పంపండి.",
+        "tenglish": "Sorry, ippudu check cheyyalekapoyanu. Konchem sepu tarvata malli try cheyyandi, leda owner ani pampandi.",
+    },
+    "forwarded_unverified": {
+        "en": "I can't verify details in a forwarded message. Tell me the item you want and I'll check current stock.",
+        "te": "ఫార్వర్డ్ చేసిన మెసేజ్ వివరాలను నేను నిర్ధారించలేను. కావాల్సిన ఐటెమ్ చెప్తే ప్రస్తుత స్టాక్ చూస్తాను.",
+        "tenglish": "Forward chesina message details nenu confirm cheyyalenu. Kavalsina item cheppandi, current stock chustanu.",
+    },
+}
+
+# Keys whose text is the same fixed bilingual message in every language.
+BILINGUAL_KEYS = frozenset({"welcome_language", "language_again"})
+
+# Telugu names for canonical categories (used only in Telugu-script replies).
+CATEGORY_TE: dict[str, str] = {
+    "shirt": "షర్ట్",
+    "t-shirt": "టీ-షర్ట్",
+    "hoodie": "హూడీ",
+    "jeans": "జీన్స్",
+    "raincoat": "రెయిన్‌కోట్",
+    "sweater": "స్వెటర్",
+    "saree": "చీర",
+    "kurta": "కుర్తా",
+    "shorts": "షార్ట్స్",
+}
+
+_MAX_LINES = 3
+_MAX_COLOURS_PER_LINE = 3
+
+
+def t(key: str, lang: Language, **kw: object) -> str:
+    """Template text for `key` in `lang` (English when the language is unknown)."""
+    texts = TEMPLATES[key]
+    return (texts.get(lang) or texts["en"]).format(**kw)
+
+
+def price(p: ProductFacts | Decimal | int | float) -> str:
+    """₹799 for whole amounts, ₹799.50 otherwise, with thousands separators.
+    Raises ValueError for a product whose price is not recorded: callers must say so instead."""
+    value = p.price if isinstance(p, ProductFacts) else p
+    if value is None:
+        raise ValueError("price not recorded")
+    amount = Decimal(str(value))
+    if amount == amount.to_integral_value():
+        return f"₹{int(amount):,}"
+    return f"₹{amount.quantize(Decimal('0.01')):,}"
+
+
+def _price_or_owner(p: ProductFacts, lang: Language) -> str:
+    return price(p) if p.price is not None else t("price_owner", lang)
+
+
+def colour_name(key: str, lang: Language) -> str:
+    """Palette colour name in the reply language (Tenglish uses the English names)."""
+    info = COLOUR_INFO.get(key)
+    if info is None:
+        return key
+    return info[1] if lang == "te" else info[0]
+
+
+def _category_name(category: str, lang: Language) -> str:
+    return CATEGORY_TE.get(category.lower(), category) if lang == "te" else category
+
+
+def _name(p: ProductFacts, lang: Language) -> str:
+    """Product name as recorded, in Telugu when that title exists."""
+    if lang == "te" and p.title_te:
+        return p.title_te
+    return p.title_en
+
+
+def _single_colour(p: ProductFacts) -> str | None:
+    keys = {v.colour_key for v in p.available() if v.colour_key != UNTAGGED}
+    return next(iter(keys)) if len(keys) == 1 else None
+
+
+def label(p: ProductFacts, lang: Language) -> str:
+    """Short label for clarification options, e.g. "blue Adidas hoodie ₹799".
+    Built from recorded facts only; never the full title unless nothing else identifies it."""
+    parts: list[str] = []
+    colour = _single_colour(p)
+    if colour:
+        name = colour_name(colour, lang)
+        parts.append(name if lang == "te" else name.lower())
+    if p.brand:
+        parts.append(p.brand)
+    if p.category:
+        parts.append(_category_name(p.category, lang))
+    elif not p.brand:
+        parts.append(" ".join(_name(p, lang).split()[:3]))
+    else:
+        parts.append(t("item_noun", lang))
+    if p.price is not None:
+        parts.append(price(p))
+    return " ".join(parts)
+
+
+def _sizes(sizes: set[str] | list[str]) -> str:
+    return ", ".join(sorted(set(sizes), key=lambda s: (size_sort(s), s)))
+
+
+def _stock(variants: list[Variant], lang: Language, quantities: bool = False) -> str:
+    """Compact "Blue: M, XL · Black: L" (with "(2)" counts only when asked)."""
+    chunks: list[str] = []
+    for v in variants[:_MAX_COLOURS_PER_LINE]:
+        ordered = sorted(v.sizes, key=lambda s: (size_sort(s[0]), s[0]))
+        sizes = ", ".join(f"{s} ({q})" if quantities else s for s, q in ordered)
+        if v.colour_key == UNTAGGED:
+            chunks.append(sizes)
+        else:
+            chunks.append(f"{colour_name(v.colour_key, lang)}: {sizes}")
+    extra = len(variants) - _MAX_COLOURS_PER_LINE
+    return " · ".join(chunks) + (f" · +{extra}" if extra > 0 else "")
+
+
+def _colours(variants: list[Variant], lang: Language, quantities: bool = False) -> str:
+    out = []
+    for v in variants:
+        if v.colour_key == UNTAGGED:
+            continue
+        name = colour_name(v.colour_key, lang)
+        out.append(f"{name} ({sum(q for _, q in v.sizes)})" if quantities else name)
+    return ", ".join(out)
+
+
+def _next_question(variants: list[Variant], f: Filters, lang: Language, many: bool) -> str:
+    """The single next decision: size, then colour, then which/photo-or-details."""
+    sizes = {s for v in variants for s, _ in v.sizes}
+    colours = {v.colour_key for v in variants if v.colour_key != UNTAGGED}
+    if f.size is None and len(sizes) > 1:
+        return t("ask_size", lang)
+    if f.colour is None and len(colours) > 1:
+        return t("ask_colour", lang)
+    return t("ask_which" if many else "ask_photo_or_details", lang)
+
+
+def render_results(products: list[ProductFacts], f: Filters, lang: Language) -> str:
+    """At most three compact product lines, then one next question."""
+    shown = [p for p in products if p.available(f.size, f.colour)][:_MAX_LINES]
+    if not shown:
+        return render_no_match(f, None, 0, lang)
+    lines = [t("results_intro_many" if len(shown) > 1 else "results_intro_one", lang)]
+    all_variants: list[Variant] = []
+    for n, p in enumerate(shown, 1):
+        variants = p.available(f.size, f.colour)
+        all_variants += variants
+        brand = f" ({p.brand})" if p.brand and p.brand.lower() not in _name(p, lang).lower() else ""
+        lines.append(f"{n}. {_name(p, lang)}{brand} — {_price_or_owner(p, lang)} — {_stock(variants, lang)}")
+    lines.append(_next_question(all_variants, f, lang, many=len(shown) > 1))
+    return "\n".join(lines)
+
+
+def render_details(p: ProductFacts, topic: DetailTopic, lang: Language, size: str | None = None) -> str:
+    """Verified facts about one product. Only `availability` states quantities."""
+    name = _name(p, lang)
+    variants = p.available()
+    if p.archived or not variants:
+        return t("no_longer_available", lang, name=name)
+
+    if topic == "price":
+        if p.price is None:
+            return t("missing_fact", lang, fact=t("fact_price", lang), name=name)
+        return t("details_price", lang, name=name, price=price(p))
+    if topic == "fabric":
+        if not p.fabric:
+            return t("missing_fact", lang, fact=t("fact_fabric", lang), name=name)
+        return t("details_fabric", lang, name=name, fabric=p.fabric)
+    if topic == "measurements":  # never recorded in V1 facts
+        return t("missing_fact", lang, fact=t("fact_measurements", lang), name=name)
+    if topic == "photo":
+        if not any(v.photo_key for v in p.variants):
+            return t("missing_fact", lang, fact=t("fact_photo", lang), name=name)
+        return t("details_photo", lang, name=name)
+
+    if size:
+        sized = p.available(size)
+        if not sized:
+            return t(
+                "availability_size_no",
+                lang,
+                name=name,
+                size=size,
+                sizes=_sizes([s for v in variants for s, _ in v.sizes]),
+            )
+        if topic == "availability" or topic in ("sizes", "colours"):
+            colours = _colours(sized, lang, quantities=topic == "availability")
+            if not colours:  # only uncoloured stock
+                colours = _stock(sized, lang, quantities=topic == "availability")
+            return t("availability_size_yes", lang, name=name, size=sized[0].sizes[0][0], colours=colours)
+        variants = sized
+
+    if topic == "sizes":
+        return t("details_sizes", lang, name=name, sizes=_sizes([s for v in variants for s, _ in v.sizes]))
+    if topic == "colours":
+        colours = _colours(variants, lang)
+        if not colours:
+            return t("missing_fact", lang, fact=t("fact_sizes", lang), name=name)
+        return t("details_colours", lang, name=name, colours=colours)
+    if topic == "availability":
+        return t("details_availability", lang, name=name, stock=_stock(variants, lang, quantities=True))
+
+    # general
+    first = t("details_general", lang, name=name, price=_price_or_owner(p, lang), stock=_stock(variants, lang))
+    fabric = t("fabric_recorded", lang, fabric=p.fabric) if p.fabric else t("fabric_not_recorded", lang)
+    question = _next_question(variants, Filters(size=size), lang, many=False)
+    return f"{first} {fabric} {question}"
+
+
+def _filter_summary(f: Filters, lang: Language) -> str:
+    """Customer's requested constraints, e.g. "blue Adidas hoodie in size XL under ₹800"."""
+    core: list[str] = []
+    if f.colour:
+        name = colour_name(f.colour, lang)
+        core.append(name if lang == "te" else name.lower())
+    if f.brand:
+        core.append(f.brand)
+    core.append(_category_name(f.category, lang) if f.category else t("summary_items", lang))
+    parts = [" ".join(core)]
+    if f.audience:
+        parts.append(t("summary_audience", lang, audience=f.audience))
+    if f.fabric:
+        parts.append(t("summary_fabric", lang, fabric=f.fabric))
+    if f.size:
+        parts.append(t("summary_size", lang, size=f.size))
+    if f.budget is not None:
+        parts.append(t("summary_budget", lang, price=price(f.budget)))
+    return " ".join(parts)
+
+
+def _constraint(field: FilterField, f: Filters, lang: Language) -> str | None:
+    if field == "budget":
+        return t("constraint_budget", lang, price=price(f.budget)) if f.budget is not None else None
+    value = getattr(f, field)
+    if not value:
+        return None
+    if field == "size":
+        return t("constraint_size", lang, size=value)
+    if field == "colour":
+        return colour_name(value, lang)
+    if field == "category":
+        return _category_name(value, lang)
+    return str(value)
+
+
+def render_no_match(f: Filters, blocking: FilterField | None, incomplete: int, lang: Language) -> str:
+    """Distinguish "possible item needing owner confirmation", "one blocking constraint"
+    and "no matching recorded item"; never silently drop a requirement."""
+    if incomplete > 0:
+        if f.brand:
+            article = "an" if f.brand[:1].lower() in "aeiou" else "a"
+            subject = t("subject_brand", lang, brand=f.brand, article=article)
+        else:
+            subject = t("subject_any", lang)
+        return t("incomplete_metadata", lang, subject=subject)
+    constraint = _constraint(blocking, f, lang) if blocking else None
+    if blocking and constraint:
+        if blocking == "budget":
+            others = t("others_budget", lang, price=price(f.budget))
+            scope = ""
+        else:
+            others = t(f"others_{blocking}", lang)
+            scope = t("scope_budget", lang, price=price(f.budget)) if f.budget is not None else ""
+        return t("no_match_blocking", lang, constraint=constraint, others=others, scope=scope)
+    return t("no_match", lang, summary=_filter_summary(f, lang))
+
+
+def render_clarify(reason: ClarifyReason, options: list[ProductFacts], lang: Language) -> str:
+    """One short clarification. Options are named by short labels, never full titles."""
+    if reason == "ambiguous_reference" or (reason == "missing_item" and options):
+        if len(options) >= 2:
+            labels = [f"{n}) {label(p, lang)}" for n, p in enumerate(options[:_MAX_LINES], 1)]
+            joined = ", ".join(labels[:-1]) + f" {t('or_word', lang)} " + labels[-1]
+            return t("clarify_which", lang, choices=joined)
+        if len(options) == 1:
+            return t("only_one_result", lang, label=label(options[0], lang))
+        return t("reference_unknown", lang)
+    if reason == "missing_item":
+        return t("reference_unknown", lang)
+    return t("clarify_unclear", lang)
+
+
+def _clean(value: str) -> str:
+    """Customer-typed service text, echoed without any price symbol."""
+    return " ".join(value.replace("₹", "").split())
+
+
+def render_service(service: ServiceFields | None, lang: Language) -> str:
+    """Confirm known service fields, ask for one missing one, and say the owner confirms
+    price and date. Never quotes a price."""
+    s = service or ServiceFields()
+    known: list[str] = []
+    if s.kind:
+        known.append(t(f"service_kind_{s.kind}", lang))
+    if s.design:
+        known.append(t("service_field_design", lang, value=_clean(s.design)))
+    if s.quantity:
+        known.append(t("service_field_quantity", lang, value=s.quantity))
+    if s.sizes:
+        known.append(t("service_field_sizes", lang, value=_clean(s.sizes)))
+    if s.date:
+        known.append(t("service_field_date", lang, value=_clean(s.date)))
+
+    if not s.kind:
+        ask = "service_ask_kind"
+    elif not s.design:
+        ask = "service_ask_design"
+    elif not s.quantity:
+        ask = "service_ask_quantity"
+    elif not s.sizes:
+        ask = "service_ask_sizes"
+    elif not s.date:
+        ask = "service_ask_date"
+    else:
+        ask = "service_complete"
+
+    parts = []
+    if known:
+        parts.append(t("service_noted", lang, fields=", ".join(known)))
+    parts.append(t(ask, lang))
+    parts.append(t("service_owner_confirms", lang))
+    return " ".join(parts)
+
+
+def render_policy(topic: PolicyTopic | None, selected: ProductFacts | None, lang: Language) -> str:
+    """No owner-approved policy text exists yet, so policies are "not recorded" with an
+    owner offer. A discount question states only the recorded list price."""
+    if topic == "discount" and selected is not None and selected.price is not None:
+        return t("discount_unknown", lang, price=price(selected))
+    return t("policy_unknown", lang, topic=t(f"topic_{topic or 'other'}", lang))
