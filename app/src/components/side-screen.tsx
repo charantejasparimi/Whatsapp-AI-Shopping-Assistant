@@ -15,9 +15,11 @@ export function SideScreen({
   title,
   color,
   deep,
+  subtitle,
   children,
 }: {
   title: string;
+  subtitle?: string;
   color: string;
   deep: string;
   children?: ReactNode;
@@ -40,6 +42,7 @@ export function SideScreen({
         <Txt weight={700} style={styles.title} accessibilityRole="header">
           {title}
         </Txt>
+        {subtitle ? <Txt style={styles.subtitle}>{subtitle}</Txt> : null}
       </SafeAreaView>
       <View style={styles.body}>{children}</View>
     </SafeAreaView>
@@ -52,5 +55,6 @@ const styles = StyleSheet.create({
   headerRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
   back: { flexDirection: 'row', alignItems: 'center', gap: 2, minHeight: 48 },
   title: { color: '#fff', fontSize: 30, letterSpacing: -0.3, marginTop: 4 },
-  body: { flex: 1, padding: 20 },
+  subtitle: { color: '#fff', fontSize: 14, opacity: 0.95, marginTop: 2 },
+  body: { flex: 1 },
 });

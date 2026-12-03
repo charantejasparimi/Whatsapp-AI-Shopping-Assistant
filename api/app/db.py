@@ -5,9 +5,11 @@ PgBouncer in transaction mode, which can't keep server-side prepared statements,
 so asyncpg's statement cache is turned off.
 """
 
+from typing import Annotated
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
+from fastapi import Depends
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 
 from app.config import get_settings
 
@@ -42,3 +44,11 @@ def get_engine() -> AsyncEngine:
 
 def get_sessionmaker() -> async_sessionmaker:
     return async_sessionmaker(get_engine(), expire_on_commit=False)
+
+
+async def get_db():
+    async with get_sessionmaker()() as session:
+        yield session
+
+
+Db = Annotated[AsyncSession, Depends(get_db)]

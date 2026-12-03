@@ -9,7 +9,7 @@ export default function Orders() {
   const { t } = useTranslation();
   return (
     <SideScreen title={t('orders.title')} color={colors.orders} deep={colors.ordersDeep}>
-      <Txt style={{ color: colors.muted }}>{t('common.comingSoon')}</Txt>
+      <Txt style={{ color: colors.muted, padding: 20 }}>{t('common.comingSoon')}</Txt>
     </SideScreen>
   );
 }

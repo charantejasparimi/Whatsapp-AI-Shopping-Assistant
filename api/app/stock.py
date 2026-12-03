@@ -1,0 +1,359 @@
+"""Stock side: brands, models, colours, sizes and the +/- buttons."""
+
+from datetime import UTC, datetime
+from decimal import Decimal
+from typing import Annotated
+
+from fastapi import APIRouter, HTTPException, Query, status
+from pydantic import BaseModel, Field, field_validator, model_validator
+from sqlalchemy import and_, exists, func, or_, select, text
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db import Db
+from app.models import Brand, Colour, ColourSize, Model, StockMovement
+from app.palette import PALETTE, normalize_size, size_sort
+
+router = APIRouter(prefix="/stock", tags=["stock"])
+
+
+# --- shapes ----------------------------------------------------------------------------------
+def _clean(v: str | None) -> str | None:
+    if v is None:
+        return None
+    v = " ".join(v.split())
+    return v or None
+
+
+class SizeIn(BaseModel):
+    label: str = Field(min_length=1, max_length=12)
+    qty: int = Field(default=0, ge=0, le=100_000)
+
+    @field_validator("label")
+    @classmethod
+    def _label(cls, v: str) -> str:
+        v = normalize_size(v)
+        if not v:
+            raise ValueError("Size can't be empty")
+        return v
+
+
+class ColourIn(BaseModel):
+    key: str
+    sizes: list[SizeIn] = []
+
+    @field_validator("key")
+    @classmethod
+    def _key(cls, v: str) -> str:
+        if v not in PALETTE:
+            raise ValueError("Unknown colour")
+        return v
+
+    @model_validator(mode="after")
+    def _unique_sizes(self):
+        labels = [s.label for s in self.sizes]
+        if len(labels) != len(set(labels)):
+            raise ValueError("A size is listed twice")
+        return self
+
+
+class ModelFields(BaseModel):
+    code: str | None = Field(default=None, max_length=40)
+    title_en: str = Field(min_length=1, max_length=120)
+    title_te: str | None = Field(default=None, max_length=120)
+    fabric: str | None = Field(default=None, max_length=80)
+    price: Decimal | None = Field(default=None, ge=0, le=10_000_000, decimal_places=2)
+    low_stock_threshold: int = Field(default=2, ge=0, le=1000)
+
+    @field_validator("code", "title_en", "title_te", "fabric")
+    @classmethod
+    def _strip(cls, v: str | None) -> str | None:
+        return _clean(v)
+
+
+class ModelCreate(ModelFields):
+    brand: str = Field(min_length=1, max_length=80)
+    colours: list[ColourIn] = Field(default=[], max_length=40)
+
+    @field_validator("brand")
+    @classmethod
+    def _brand(cls, v: str) -> str:
+        v = _clean(v) or ""
+        if not v:
+            raise ValueError("Brand is required")
+        return v
+
+    @model_validator(mode="after")
+    def _unique_colours(self):
+        keys = [c.key for c in self.colours]
+        if len(keys) != len(set(keys)):
+            raise ValueError("A colour is listed twice")
+        return self
+
+
+class ModelUpdate(ModelFields):
+    brand: str | None = Field(default=None, max_length=80)
+
+
+class AdjustIn(BaseModel):
+    colour_id: int
+    size_label: str
+    delta: int = Field(ge=-1000, le=1000)
+
+    @field_validator("delta")
+    @classmethod
+    def _nonzero(cls, v: int) -> int:
+        if v == 0:
+            raise ValueError("Change must not be zero")
+        return v
+
+
+def _colour_out(c: Colour, threshold: int) -> dict:
+    en, te, hex_ = PALETTE.get(c.key, (c.key, c.key, "#999999"))
+    sizes = [{"label": s.size_label, "qty": s.qty, "low": s.qty <= threshold} for s in c.sizes]
+    return {
+        "id": c.id,
+        "key": c.key,
+        "name_en": en,
+        "name_te": te,
+        "hex": hex_,
+        "sizes": sizes,
+        "pieces": sum(s.qty for s in c.sizes),
+    }
+
+
+def _model_out(m: Model) -> dict:
+    colours = [_colour_out(c, m.low_stock_threshold) for c in m.colours]
+    return {
+        "id": m.id,
+        "brand": {"id": m.brand.id, "name_en": m.brand.name_en, "name_te": m.brand.name_te},
+        "code": m.code,
+        "title_en": m.title_en,
+        "title_te": m.title_te,
+        "fabric": m.fabric,
+        "price": float(m.price) if m.price is not None else None,
+        "low_stock_threshold": m.low_stock_threshold,
+        "archived": m.archived_at is not None,
+        "colours": colours,
+        "pieces": sum(c["pieces"] for c in colours),
+        "low": any(s["low"] for c in colours for s in c["sizes"]),
+        "sizes": sorted({s["label"] for c in colours for s in c["sizes"]}, key=size_sort),
+    }
+
+
+async def _load(db: AsyncSession, model_id: int) -> Model:
+    m = await db.get(Model, model_id, populate_existing=True)
+    if m is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Model not found")
+    return m
+
+
+async def _brand(db: AsyncSession, name: str) -> Brand:
+    b = (await db.execute(select(Brand).where(func.lower(Brand.name_en) == name.lower()))).scalar_one_or_none()
+    if b is None:
+        b = Brand(name_en=name)
+        db.add(b)
+        await db.flush()
+    return b
+
+
+def _add_colour(m: Model, c: ColourIn, sort: int) -> Colour:
+    colour = Colour(key=c.key, sort=sort)
+    colour.sizes = [ColourSize(size_label=s.label, sort=size_sort(s.label), qty=s.qty) for s in c.sizes]
+    m.colours.append(colour)
+    return colour
+
+
+def _log_initial(db: AsyncSession, colour: Colour) -> None:
+    for s in colour.sizes:
+        if s.qty:
+            db.add(StockMovement(colour_id=colour.id, size_label=s.size_label, delta=s.qty, qty_after=s.qty, reason="initial"))
+
+
+def _duplicate_code() -> HTTPException:
+    return HTTPException(status.HTTP_409_CONFLICT, "This brand already has a model with that code")
+
+
+# --- routes ----------------------------------------------------------------------------------
+@router.get("/palette")
+async def palette():
+    return [{"key": k, "name_en": en, "name_te": te, "hex": h} for k, (en, te, h) in PALETTE.items()]
+
+
+@router.get("/brands")
+async def brands(db: Db):
+    active = exists().where(and_(Model.brand_id == Brand.id, Model.archived_at.is_(None)))
+    rows = (await db.execute(select(Brand).where(active).order_by(func.lower(Brand.name_en)))).scalars()
+    return [{"id": b.id, "name_en": b.name_en, "name_te": b.name_te} for b in rows]
+
+
+@router.get("/summary")
+async def summary(db: Db):
+    """Numbers for the Home card and the Stock header."""
+    row = (
+        await db.execute(
+            text(
+                """
+                SELECT count(DISTINCT m.id) AS models,
+                       coalesce(sum(cs.qty), 0) AS pieces,
+                       count(DISTINCT m.id) FILTER (WHERE cs.qty <= m.low_stock_threshold) AS low_models
+                FROM models m
+                LEFT JOIN colours c ON c.model_id = m.id
+                LEFT JOIN colour_sizes cs ON cs.colour_id = c.id
+                WHERE m.archived_at IS NULL
+                """
+            )
+        )
+    ).one()
+    return {"models": row.models, "pieces": int(row.pieces), "low_models": row.low_models}
+
+
+@router.get("/models")
+async def list_models(
+    db: Db,
+    q: Annotated[str | None, Query(max_length=80)] = None,
+    brand_id: int | None = None,
+    low: bool = False,
+    archived: bool = False,
+):
+    stmt = select(Model).join(Model.brand)
+    stmt = stmt.where(Model.archived_at.is_not(None) if archived else Model.archived_at.is_(None))
+    if brand_id is not None:
+        stmt = stmt.where(Model.brand_id == brand_id)
+    if q and q.strip():
+        like = f"%{q.strip()}%"
+        stmt = stmt.where(
+            or_(
+                Model.title_en.ilike(like),
+                Model.title_te.ilike(like),
+                Model.code.ilike(like),
+                Model.fabric.ilike(like),
+                Brand.name_en.ilike(like),
+                Brand.name_te.ilike(like),
+            )
+        )
+    if low:
+        stmt = stmt.where(
+            exists()
+            .where(ColourSize.colour_id == Colour.id)
+            .where(Colour.model_id == Model.id)
+            .where(ColourSize.qty <= Model.low_stock_threshold)
+        )
+    stmt = stmt.order_by(Model.updated_at.desc(), Model.id.desc()).limit(500)
+    return [_model_out(m) for m in (await db.execute(stmt)).unique().scalars()]
+
+
+@router.post("/models", status_code=status.HTTP_201_CREATED)
+async def create_model(body: ModelCreate, db: Db):
+    brand = await _brand(db, body.brand)
+    m = Model(brand_id=brand.id, brand=brand, **body.model_dump(exclude={"brand", "colours"}))
+    m.colours = []
+    for i, c in enumerate(body.colours):
+        _add_colour(m, c, i)
+    db.add(m)
+    try:
+        await db.flush()
+    except IntegrityError:
+        await db.rollback()
+        raise _duplicate_code() from None
+    for colour in m.colours:
+        _log_initial(db, colour)
+    await db.commit()
+    return _model_out(await _load(db, m.id))
+
+
+@router.get("/models/{model_id}")
+async def get_model(model_id: int, db: Db):
+    return _model_out(await _load(db, model_id))
+
+
+@router.patch("/models/{model_id}")
+async def update_model(model_id: int, body: ModelUpdate, db: Db):
+    m = await _load(db, model_id)
+    fields = body.model_dump(exclude_unset=True, exclude={"brand"})
+    for k, v in fields.items():
+        setattr(m, k, v)
+    if body.brand:
+        b = await _brand(db, _clean(body.brand) or body.brand)
+        m.brand_id, m.brand = b.id, b
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise _duplicate_code() from None
+    return _model_out(await _load(db, model_id))
+
+
+@router.post("/models/{model_id}/archive")
+async def archive_model(model_id: int, db: Db):
+    """Hide a model from the list. It can be restored, so nothing is lost."""
+    m = await _load(db, model_id)
+    m.archived_at = datetime.now(UTC)
+    await db.commit()
+    return _model_out(await _load(db, model_id))
+
+
+@router.post("/models/{model_id}/restore")
+async def restore_model(model_id: int, db: Db):
+    m = await _load(db, model_id)
+    m.archived_at = None
+    await db.commit()
+    return _model_out(await _load(db, model_id))
+
+
+@router.post("/models/{model_id}/colours", status_code=status.HTTP_201_CREATED)
+async def add_colour(model_id: int, body: ColourIn, db: Db):
+    m = await _load(db, model_id)
+    if any(c.key == body.key for c in m.colours):
+        raise HTTPException(status.HTTP_409_CONFLICT, "This model already has that colour")
+    colour = _add_colour(m, body, max((c.sort for c in m.colours), default=-1) + 1)
+    await db.flush()
+    _log_initial(db, colour)
+    m.updated_at = datetime.now(UTC)
+    await db.commit()
+    return _model_out(await _load(db, model_id))
+
+
+@router.post("/colours/{colour_id}/sizes", status_code=status.HTTP_201_CREATED)
+async def add_size(colour_id: int, body: SizeIn, db: Db):
+    colour = await db.get(Colour, colour_id)
+    if colour is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Colour not found")
+    if any(s.size_label == body.label for s in colour.sizes):
+        raise HTTPException(status.HTTP_409_CONFLICT, "This colour already has that size")
+    colour.sizes.append(ColourSize(size_label=body.label, sort=size_sort(body.label), qty=body.qty))
+    if body.qty:
+        db.add(StockMovement(colour_id=colour.id, size_label=body.label, delta=body.qty, qty_after=body.qty, reason="initial"))
+    await db.commit()
+    return _model_out(await _load(db, colour.model_id))
+
+
+@router.post("/adjust")
+async def adjust(body: AdjustIn, db: Db):
+    """The +/- buttons. One atomic update, so two phones tapping at once both count."""
+    label = normalize_size(body.size_label)
+    row = (
+        await db.execute(
+            text(
+                """
+                UPDATE colour_sizes SET qty = qty + :delta
+                WHERE colour_id = :colour_id AND size_label = :label AND qty + :delta >= 0
+                RETURNING qty
+                """
+            ),
+            {"delta": body.delta, "colour_id": body.colour_id, "label": label},
+        )
+    ).one_or_none()
+    if row is None:
+        found = await db.get(ColourSize, (body.colour_id, label))
+        await db.rollback()
+        if found is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Size not found")
+        raise HTTPException(status.HTTP_409_CONFLICT, "Quantity can't go below zero")
+    db.add(StockMovement(colour_id=body.colour_id, size_label=label, delta=body.delta, qty_after=row.qty, reason="adjust"))
+    await db.execute(
+        text("UPDATE models SET updated_at = now() FROM colours WHERE colours.id = :cid AND models.id = colours.model_id"),
+        {"cid": body.colour_id},
+    )
+    await db.commit()
+    return {"colour_id": body.colour_id, "size_label": label, "qty": row.qty}

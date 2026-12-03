@@ -7,6 +7,7 @@ import { useTranslation } from 'react-i18next';
 import { BoxIcon, ChevronRight, ClipboardIcon } from '@/components/icons';
 import { LanguageSwitch } from '@/components/language-switch';
 import { Txt } from '@/components/txt';
+import { useSummary } from '@/lib/stock';
 import { colors } from '@/theme';
 
 // Home: two separate sides, Stock (orange) and Orders (blue). Nothing else.
@@ -17,6 +18,13 @@ export default function Home() {
     day: 'numeric',
     month: 'long',
   }).format(new Date());
+  const stock = useSummary().data;
+  const stockChips = stock
+    ? [
+        { label: t('home.pieces', { count: stock.pieces }) },
+        ...(stock.low_models > 0 ? [{ label: t('home.low', { count: stock.low_models }), strong: true }] : []),
+      ]
+    : [];
 
   return (
     <SafeAreaView style={styles.screen}>
@@ -33,8 +41,23 @@ export default function Home() {
         </Txt>
       </View>
 
-      <SideCard href="/stock" color={colors.stock} Icon={BoxIcon} title={t('home.stock')} subtitle={t('home.stockSub')} />
-      <SideCard href="/orders" color={colors.orders} Icon={ClipboardIcon} title={t('home.orders')} subtitle={t('home.ordersSub')} />
+      <SideCard
+        href="/stock"
+        color={colors.stock}
+        deep={colors.stockDeep}
+        Icon={BoxIcon}
+        title={t('home.stock')}
+        subtitle={t('home.stockSub')}
+        chips={stockChips}
+      />
+      <SideCard
+        href="/orders"
+        color={colors.orders}
+        deep={colors.ordersDeep}
+        Icon={ClipboardIcon}
+        title={t('home.orders')}
+        subtitle={t('home.ordersSub')}
+      />
     </SafeAreaView>
   );
 }
@@ -42,12 +65,14 @@ export default function Home() {
 type CardProps = {
   href: '/stock' | '/orders';
   color: string;
+  deep: string;
+  chips?: { label: string; strong?: boolean }[];
   Icon: ComponentType<{ size?: number; color?: string }>;
   title: string;
   subtitle: string;
 };
 
-function SideCard({ href, color, Icon, title, subtitle }: CardProps) {
+function SideCard({ href, color, deep, chips = [], Icon, title, subtitle }: CardProps) {
   const { t } = useTranslation();
   return (
     <Pressable
@@ -66,6 +91,17 @@ function SideCard({ href, color, Icon, title, subtitle }: CardProps) {
           {title}
         </Txt>
         <Txt style={styles.cardSub}>{subtitle}</Txt>
+        {chips.length ? (
+          <View style={styles.chips}>
+            {chips.map((c) => (
+              <View key={c.label} style={[styles.chip, c.strong && { backgroundColor: '#fff' }]}>
+                <Txt weight={c.strong ? 700 : 600} style={{ fontSize: 13, color: c.strong ? deep : '#fff' }}>
+                  {c.label}
+                </Txt>
+              </View>
+            ))}
+          </View>
+        ) : null}
       </View>
     </Pressable>
   );
@@ -88,4 +124,6 @@ const styles = StyleSheet.create({
   },
   cardTitle: { fontSize: 32, color: '#fff', letterSpacing: -0.3 },
   cardSub: { fontSize: 15, color: '#fff', opacity: 0.95, marginTop: 4 },
+  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 14 },
+  chip: { backgroundColor: 'rgba(255,255,255,0.2)', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999 },
 });

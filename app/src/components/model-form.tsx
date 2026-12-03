@@ -1,0 +1,336 @@
+import { useRef, useState, type ComponentRef } from 'react';
+import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { useTranslation } from 'react-i18next';
+
+import { colourName, SIZE_PRESETS, useBrands, usePalette, type ModelFields, type NewColour } from '@/lib/stock';
+import { colors, fontFamily } from '@/theme';
+
+import { Field } from './field';
+import { CloseIcon, PlusIcon } from './icons-extra';
+import { PalettePicker } from './palette-picker';
+import { Txt } from './txt';
+
+export type FormValues = {
+  brand: string;
+  code: string;
+  title_en: string;
+  title_te: string;
+  fabric: string;
+  price: string;
+  low_stock_threshold: string;
+};
+
+export const emptyForm: FormValues = {
+  brand: '',
+  code: '',
+  title_en: '',
+  title_te: '',
+  fabric: '',
+  price: '',
+  low_stock_threshold: '2',
+};
+
+type Errors = Partial<Record<keyof FormValues, string>>;
+
+// Check the form and turn it into what the API takes. Returns errors keyed by field.
+export function toFields(v: FormValues, t: (k: string) => string): { fields?: ModelFields; errors: Errors } {
+  const errors: Errors = {};
+  if (!v.brand.trim()) errors.brand = t('stock.form.required');
+  if (!v.title_en.trim()) errors.title_en = t('stock.form.required');
+  const price = v.price.replace(/[₹,\s]/g, '');
+  if (price && !/^\d+(\.\d{1,2})?$/.test(price)) errors.price = t('stock.form.badPrice');
+  if (!/^\d{1,4}$/.test(v.low_stock_threshold.trim())) errors.low_stock_threshold = t('stock.form.badNumber');
+  if (Object.keys(errors).length) return { errors };
+  const opt = (s: string) => s.trim() || null;
+  return {
+    errors,
+    fields: {
+      brand: v.brand.trim(),
+      code: opt(v.code),
+      title_en: v.title_en.trim(),
+      title_te: opt(v.title_te),
+      fabric: opt(v.fabric),
+      price: price || null,
+      low_stock_threshold: Number(v.low_stock_threshold.trim()),
+    },
+  };
+}
+
+export function ModelFieldsForm({
+  values,
+  errors,
+  onChange,
+}: {
+  values: FormValues;
+  errors: Errors;
+  onChange: (v: FormValues) => void;
+}) {
+  const { t } = useTranslation();
+  const brands = useBrands();
+  const set = (k: keyof FormValues) => (text: string) => onChange({ ...values, [k]: text });
+  const known = (brands.data ?? []).filter(
+    (b) => b.name_en.toLowerCase() !== values.brand.trim().toLowerCase() && b.name_en.toLowerCase().includes(values.brand.trim().toLowerCase()),
+  );
+
+  return (
+    <View style={{ gap: 14 }}>
+      <View style={styles.pair}>
+        <Field label={t('stock.form.brand')} value={values.brand} onChangeText={set('brand')} autoCapitalize="characters" error={errors.brand} maxLength={80} />
+        <View style={{ width: 130 }}>
+          <Field label={t('stock.form.code')} value={values.code} onChangeText={set('code')} autoCapitalize="characters" maxLength={40} />
+        </View>
+      </View>
+      {known.length ? (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }} keyboardShouldPersistTaps="handled">
+          {known.slice(0, 8).map((b) => (
+            <Pressable key={b.id} accessibilityRole="button" onPress={() => onChange({ ...values, brand: b.name_en })} style={styles.suggest}>
+              <Txt weight={600} style={{ fontSize: 14 }}>
+                {b.name_en}
+              </Txt>
+            </Pressable>
+          ))}
+        </ScrollView>
+      ) : null}
+      <Txt style={styles.hint}>{t('stock.form.codeHint')}</Txt>
+
+      <Field label={t('stock.form.titleEn')} value={values.title_en} onChangeText={set('title_en')} error={errors.title_en} maxLength={120} />
+      <Field label={t('stock.form.titleTe')} value={values.title_te} onChangeText={set('title_te')} hint={t('stock.form.titleTeHint')} maxLength={120} />
+
+      <View style={styles.pair}>
+        <Field label={t('stock.form.fabric')} value={values.fabric} onChangeText={set('fabric')} maxLength={80} />
+        <View style={{ width: 130 }}>
+          <Field
+            label={t('stock.form.price')}
+            value={values.price}
+            onChangeText={set('price')}
+            keyboardType="decimal-pad"
+            error={errors.price}
+            maxLength={12}
+          />
+        </View>
+      </View>
+      {!errors.price ? <Txt style={[styles.hint, { marginTop: -8, textAlign: 'right' }]}>{t('stock.form.priceHint')}</Txt> : null}
+
+      <View style={{ width: 180 }}>
+        <Field
+          label={t('stock.form.lowAt')}
+          value={values.low_stock_threshold}
+          onChangeText={set('low_stock_threshold')}
+          keyboardType="number-pad"
+          error={errors.low_stock_threshold}
+          maxLength={4}
+        />
+      </View>
+      {!errors.low_stock_threshold ? <Txt style={[styles.hint, { marginTop: -8 }]}>{t('stock.form.lowAtHint')}</Txt> : null}
+    </View>
+  );
+}
+
+// Colours with their sizes and starting quantities, for a new model.
+export function ColoursForm({ value, onChange }: { value: NewColour[]; onChange: (v: NewColour[]) => void }) {
+  const { t, i18n } = useTranslation();
+  const { data: palette = [] } = usePalette();
+  const [picking, setPicking] = useState(false);
+  const byKey = new Map(palette.map((p) => [p.key, p]));
+
+  const update = (i: number, c: NewColour) => onChange(value.map((x, j) => (j === i ? c : x)));
+
+  return (
+    <View style={{ gap: 10 }}>
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', gap: 8 }}>
+        <Txt weight={700} style={{ fontSize: 16 }} accessibilityRole="header">
+          {t('stock.form.colours')}
+        </Txt>
+        <Txt style={styles.hint}>{t('stock.form.photosLater')}</Txt>
+      </View>
+
+      {value.map((c, i) => {
+        const p = byKey.get(c.key);
+        const name = p ? colourName(p, i18n.language) : c.key;
+        return (
+          <View key={c.key} style={styles.colourCard}>
+            <View style={styles.colourHead}>
+              <View style={[styles.swatch, { backgroundColor: p?.hex ?? '#999' }]} />
+              <Txt weight={700} style={{ flex: 1, fontSize: 15 }}>
+                {name}
+              </Txt>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={t('stock.form.removeColour', { colour: name })}
+                onPress={() => onChange(value.filter((_, j) => j !== i))}
+                style={styles.iconBtn}>
+                <CloseIcon />
+              </Pressable>
+            </View>
+            <SizesEditor colour={c} onChange={(next) => update(i, next)} />
+          </View>
+        );
+      })}
+
+      <Pressable accessibilityRole="button" onPress={() => setPicking(true)} style={styles.addColour}>
+        <PlusIcon size={18} color={colors.stock} />
+        <Txt weight={700} style={{ color: colors.stock, fontSize: 15 }}>
+          {t('stock.addColour')}
+        </Txt>
+      </Pressable>
+
+      <PalettePicker
+        visible={picking}
+        exclude={value.map((c) => c.key)}
+        onClose={() => setPicking(false)}
+        onPick={(p) => {
+          setPicking(false);
+          // A new colour starts with the same sizes as the previous one, at zero.
+          const sizes = (value.at(-1)?.sizes ?? []).map((s) => ({ label: s.label, qty: 0 }));
+          onChange([...value, { key: p.key, sizes }]);
+        }}
+      />
+    </View>
+  );
+}
+
+function SizesEditor({ colour, onChange }: { colour: NewColour; onChange: (c: NewColour) => void }) {
+  const { t, i18n } = useTranslation();
+  const [custom, setCustom] = useState('');
+  const customRef = useRef<ComponentRef<typeof TextInput>>(null);
+  const has = (l: string) => colour.sizes.some((s) => s.label === l);
+  const norm = (l: string) => {
+    const s = l.trim().toUpperCase().replace(/\s+/g, ' ');
+    const m = /^(X{2,6})L$/.exec(s);
+    return m ? `${m[1].length}XL` : s;
+  };
+  const add = (raw: string) => {
+    const label = norm(raw);
+    if (!label || has(label)) return;
+    onChange({ ...colour, sizes: [...colour.sizes, { label, qty: 0 }] });
+  };
+  const setQty = (label: string, text: string) => {
+    const qty = Math.min(Number(text.replace(/\D/g, '') || 0), 99999);
+    onChange({ ...colour, sizes: colour.sizes.map((s) => (s.label === label ? { ...s, qty } : s)) });
+  };
+
+  return (
+    <View style={{ gap: 10 }}>
+      {colour.sizes.length ? (
+        <View style={styles.sizeGrid}>
+          {colour.sizes.map((s) => (
+            <View key={s.label} style={styles.sizeCell}>
+              <Txt weight={700} style={{ fontSize: 13, color: colors.muted }}>
+                {s.label}
+              </Txt>
+              <TextInput
+                value={String(s.qty)}
+                onChangeText={(v) => setQty(s.label, v)}
+                keyboardType="number-pad"
+                selectTextOnFocus
+                accessibilityLabel={`${t('stock.sizeLabel')} ${s.label}`}
+                style={[styles.qtyInput, { fontFamily: fontFamily(i18n.language, 700) }]}
+              />
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={t('stock.form.removeSize', { size: s.label })}
+                onPress={() => onChange({ ...colour, sizes: colour.sizes.filter((x) => x.label !== s.label) })}
+                style={styles.iconBtn}>
+                <CloseIcon size={14} />
+              </Pressable>
+            </View>
+          ))}
+        </View>
+      ) : null}
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+        {SIZE_PRESETS.filter((l) => !has(l)).map((l) => (
+          <Pressable key={l} accessibilityRole="button" accessibilityLabel={`${t('stock.addSize')} ${l}`} onPress={() => add(l)} style={styles.preset}>
+            <Txt weight={600} style={{ fontSize: 14 }}>
+              + {l}
+            </Txt>
+          </Pressable>
+        ))}
+      </View>
+      <View style={{ flexDirection: 'row', gap: 8 }}>
+        <TextInput
+          ref={customRef}
+          value={custom}
+          onChangeText={setCustom}
+          placeholder={t('stock.form.customSize')}
+          placeholderTextColor="#9A958B"
+          accessibilityLabel={t('stock.form.customSize')}
+          autoCapitalize="characters"
+          maxLength={12}
+          onSubmitEditing={() => (add(custom), setCustom(''))}
+          style={[styles.customInput, { fontFamily: fontFamily(i18n.language, 600) }]}
+        />
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={t('stock.addSize')}
+          disabled={!custom.trim()}
+          onPress={() => (add(custom), setCustom(''), customRef.current?.focus())}
+          style={[styles.preset, { minWidth: 48, alignItems: 'center' }, !custom.trim() && { opacity: 0.5 }]}>
+          <PlusIcon size={18} color={colors.stock} />
+        </Pressable>
+      </View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  pair: { flexDirection: 'row', gap: 12 },
+  hint: { fontSize: 12, color: colors.muted },
+  suggest: { minHeight: 40, paddingHorizontal: 14, borderRadius: 999, backgroundColor: colors.chip, justifyContent: 'center' },
+  colourCard: { backgroundColor: '#fff', borderWidth: 1, borderColor: colors.line, borderRadius: 16, padding: 12, gap: 10 },
+  colourHead: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  swatch: { width: 20, height: 20, borderRadius: 999, borderWidth: 1, borderColor: 'rgba(0,0,0,0.2)' },
+  iconBtn: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', marginRight: -8 },
+  sizeGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  sizeCell: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingLeft: 12,
+    paddingRight: 6,
+    borderRadius: 12,
+    backgroundColor: colors.ground,
+  },
+  qtyInput: {
+    width: 56,
+    minHeight: 44,
+    textAlign: 'center',
+    fontSize: 18,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 10,
+    backgroundColor: '#fff',
+    color: colors.ink,
+  },
+  preset: {
+    minHeight: 44,
+    paddingHorizontal: 12,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: '#fff',
+    justifyContent: 'center',
+  },
+  customInput: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: 44,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    fontSize: 15,
+    backgroundColor: '#fff',
+    color: colors.ink,
+  },
+  addColour: {
+    minHeight: 48,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    borderColor: colors.muted,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+});

@@ -7,6 +7,7 @@ from sqlalchemy import text
 
 from app.config import get_settings
 from app.db import get_engine
+from app.stock import router as stock_router
 
 log = logging.getLogger("shop.api")
 settings = get_settings()
@@ -18,6 +19,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.include_router(stock_router)
 
 
 def _fail(service: str, error: Exception) -> HTTPException:
