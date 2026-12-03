@@ -1,96 +1,91 @@
-import { useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { router } from 'expo-router';
+import type { ComponentType } from 'react';
+import { Pressable, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useTranslation } from 'react-i18next';
 
-import { API_URL, getHealth, type Health } from '@/lib/api';
+import { BoxIcon, ChevronRight, ClipboardIcon } from '@/components/icons';
+import { LanguageSwitch } from '@/components/language-switch';
+import { Txt } from '@/components/txt';
+import { colors } from '@/theme';
 
-type State =
-  | { kind: 'loading' }
-  | { kind: 'ok'; health: Health }
-  | { kind: 'error'; message: string };
-
-// The free Render server can take up to a minute to wake, so allow 75 s.
-async function fetchState(): Promise<State> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 75_000);
-  try {
-    return { kind: 'ok', health: await getHealth(controller.signal) };
-  } catch (e) {
-    return { kind: 'error', message: e instanceof Error ? e.message : String(e) };
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-// Phase 0 screen: proves the app reaches the API and the API reaches Neon.
-// Phase 1 replaces it with the Home screen from the design (Stock and Orders cards).
-export default function Index() {
-  const [state, setState] = useState<State>({ kind: 'loading' });
-
-  useEffect(() => {
-    let live = true;
-    fetchState().then((next) => live && setState(next));
-    return () => {
-      live = false;
-    };
-  }, []);
-
-  const check = () => {
-    setState({ kind: 'loading' });
-    void fetchState().then(setState);
-  };
+// Home: two separate sides, Stock (orange) and Orders (blue). Nothing else.
+export default function Home() {
+  const { t, i18n } = useTranslation();
+  const today = new Intl.DateTimeFormat(i18n.language === 'te' ? 'te-IN' : 'en-IN', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+  }).format(new Date());
 
   return (
     <SafeAreaView style={styles.screen}>
-      <Text style={styles.title}>Shop Admin</Text>
-      <View style={styles.card} accessibilityLiveRegion="polite">
-        {state.kind === 'loading' && (
-          <View style={styles.row}>
-            <ActivityIndicator color="#1F5FA8" />
-            <Text style={styles.muted}>Waking the server…</Text>
-          </View>
-        )}
-        {state.kind === 'ok' && (
-          <>
-            <Text testID="api-status" style={[styles.status, { color: '#1E6B45' }]}>
-              API ok
-            </Text>
-            <Text style={styles.muted}>
-              Database ok · Postgres {state.health.postgres} · migration {state.health.migration ?? 'none'}
-            </Text>
-          </>
-        )}
-        {state.kind === 'error' && (
-          <>
-            <Text testID="api-status" style={[styles.status, { color: '#8E2A21' }]}>
-              API not reachable
-            </Text>
-            <Text style={styles.muted}>{state.message}</Text>
-          </>
-        )}
-        <Text style={styles.small}>{API_URL}</Text>
+      <View style={styles.top}>
+        <LanguageSwitch />
       </View>
-      <Pressable accessibilityRole="button" onPress={check} style={styles.button}>
-        <Text style={styles.buttonText}>Check again</Text>
-      </Pressable>
+
+      <View>
+        <Txt weight={500} style={styles.date}>
+          {today}
+        </Txt>
+        <Txt weight={700} style={styles.hello} accessibilityRole="header">
+          {t('home.hello')}
+        </Txt>
+      </View>
+
+      <SideCard href="/stock" color={colors.stock} Icon={BoxIcon} title={t('home.stock')} subtitle={t('home.stockSub')} />
+      <SideCard href="/orders" color={colors.orders} Icon={ClipboardIcon} title={t('home.orders')} subtitle={t('home.ordersSub')} />
     </SafeAreaView>
   );
 }
 
+type CardProps = {
+  href: '/stock' | '/orders';
+  color: string;
+  Icon: ComponentType<{ size?: number; color?: string }>;
+  title: string;
+  subtitle: string;
+};
+
+function SideCard({ href, color, Icon, title, subtitle }: CardProps) {
+  const { t } = useTranslation();
+  return (
+    <Pressable
+      accessibilityRole="link"
+      accessibilityLabel={t('home.open', { name: title })}
+      onPress={() => router.push(href)}
+      style={({ pressed }) => [styles.card, { backgroundColor: color }, pressed && { opacity: 0.92 }]}>
+      <View style={styles.cardTop}>
+        <View style={styles.iconBox}>
+          <Icon size={30} color="#fff" />
+        </View>
+        <ChevronRight />
+      </View>
+      <View>
+        <Txt weight={700} style={styles.cardTitle}>
+          {title}
+        </Txt>
+        <Txt style={styles.cardSub}>{subtitle}</Txt>
+      </View>
+    </Pressable>
+  );
+}
+
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: '#F5F3EE', padding: 20, gap: 16 },
-  title: { fontSize: 28, fontWeight: '700', color: '#1C1B1A', marginTop: 12 },
-  card: { backgroundColor: '#fff', borderColor: '#E4E0D6', borderWidth: 1, borderRadius: 16, padding: 16, gap: 6 },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  status: { fontSize: 24, fontWeight: '700' },
-  muted: { fontSize: 14, color: '#6A665E' },
-  small: { fontSize: 12, color: '#6A665E', marginTop: 6 },
-  button: {
-    minHeight: 48,
-    borderRadius: 14,
-    backgroundColor: '#1F5FA8',
+  screen: { flex: 1, backgroundColor: colors.ground, paddingHorizontal: 20, paddingTop: 12, paddingBottom: 24, gap: 14 },
+  top: { flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center' },
+  date: { fontSize: 13, color: colors.muted },
+  hello: { fontSize: 28, letterSpacing: -0.3, marginTop: 2 },
+  card: { flex: 1, borderRadius: 24, padding: 22, justifyContent: 'space-between' },
+  cardTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' },
+  iconBox: {
+    width: 56,
+    height: 56,
+    borderRadius: 16,
+    backgroundColor: 'rgba(255,255,255,0.18)',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  buttonText: { color: '#fff', fontSize: 16, fontWeight: '700' },
+  cardTitle: { fontSize: 32, color: '#fff', letterSpacing: -0.3 },
+  cardSub: { fontSize: 15, color: '#fff', opacity: 0.95, marginTop: 4 },
 });

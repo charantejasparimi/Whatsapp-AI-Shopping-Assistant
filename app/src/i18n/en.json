@@ -1,0 +1,26 @@
+{
+  "language": {
+    "label": "Language"
+  },
+  "common": {
+    "home": "Home",
+    "comingSoon": "This screen is being built next.",
+    "wakingServer": "Waking the server. This can take up to a minute.",
+    "networkError": "Can't reach the shop server. Check the internet and try again.",
+    "tryAgain": "Try again"
+  },
+  "home": {
+    "hello": "Hello",
+    "stock": "Stock",
+    "stockSub": "Ready-made items in the shop",
+    "orders": "Orders",
+    "ordersSub": "Tailoring and printing orders",
+    "open": "Open {{name}}"
+  },
+  "stock": {
+    "title": "Stock"
+  },
+  "orders": {
+    "title": "Orders"
+  }
+}
