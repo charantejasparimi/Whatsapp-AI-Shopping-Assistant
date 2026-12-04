@@ -104,23 +104,78 @@ def facts_from_fixture(row: dict[str, Any]) -> ProductFacts:
 
 # --- Categories -----------------------------------------------------------------------------
 
-# canonical singular -> aliases (English plurals/variants, Tenglish, Telugu script)
+# canonical singular -> aliases (English plurals/variants, common misspellings, Tenglish, Telugu
+# script). Low-literacy spellings ("shrt", "jens", "ఫ్యాంట్") are listed here; anything else
+# within a small edit distance of an alias is caught by `_fuzzy_category`.
 CATEGORY_ALIASES: dict[str, set[str]] = {
-    "hoodie": {"hoodies", "hoody", "hoodi", "hudi", "హూడీ", "హుడీ"},
-    "shirt": {"shirts", "shirtu", "chokka", "chokkalu", "చొక్కా", "చొక్కాలు", "షర్ట్", "షర్టు"},
-    "t-shirt": {"t-shirts", "tshirt", "tshirts", "t shirt", "tee", "tees", "jersey", "jerseys", "టీ షర్ట్", "టీషర్ట్", "జెర్సీ"},
-    "jeans": {"jean", "pant", "pants", "jeansu", "pantu", "జీన్స్", "ప్యాంట్", "ప్యాంటు"},
-    "raincoat": {"raincoats", "rain coat", "rain coats", "రెయిన్ కోట్", "రెయిన్‌కోట్"},
-    "sweater": {"sweaters", "swetter", "sweatshirt", "స్వెటర్"},
-    "saree": {"sarees", "sari", "saris", "cheera", "cheeralu", "చీర", "చీరలు"},
-    "kurta": {"kurtas", "kurti", "kurtis", "కుర్తా", "కుర్తీ"},
+    "hoodie": {"hoodies", "hoody", "hoodi", "hudi", "hudie", "hudy", "hoodey", "హూడీ", "హుడీ", "హుడి"},
+    "shirt": {
+        "shirts", "shirtu", "shrt", "sirt", "shrit", "shirut", "chokka", "chokkalu",
+        "చొక్కా", "చొక్కాలు", "షర్ట్", "షర్టు", "షర్టులు",
+    },
+    "t-shirt": {
+        "t-shirts", "tshirt", "tshirts", "t shirt", "tshrt", "t shrt", "tee", "tees", "jersey", "jerseys",
+        "టీ షర్ట్", "టీషర్ట్", "జెర్సీ",
+    },
+    "jeans": {
+        "jean", "jens", "jeens", "jeanse", "pant", "pants", "pyant", "pyants", "jeansu", "pantu",
+        "జీన్స్", "ప్యాంట్", "ప్యాంటు", "ఫ్యాంట్", "ఫ్యాంటు",
+    },
+    "raincoat": {
+        "raincoats", "rain coat", "rain coats", "raincot", "rain cot", "రెయిన్ కోట్", "రెయిన్‌కోట్", "రైన్ కోట్", "రైన్‌కోట్",
+    },
+    "sweater": {"sweaters", "swetter", "sweter", "swetar", "sweatar", "sweatshirt", "స్వెటర్"},
+    "saree": {"sarees", "sari", "saris", "cheera", "cheeralu", "chira", "చీర", "చీరలు"},
+    "kurta": {"kurtas", "kurti", "kurtis", "kurthi", "kurtha", "కుర్తా", "కుర్తీ", "కుర్తి"},
+    "chudidar": {
+        "chudidars", "churidar", "churidars", "chudidhar", "churidhar", "చుడిదార్", "చూడిదార్",
+    },
+    "blouse": {"blouses", "blouz", "blous", "jacket blouse", "బ్లౌజ్", "బ్లౌజులు", "రవిక"},
+    "uniform": {"uniforms", "uniforam", "yuniform", "యూనిఫాం", "యూనిఫారం", "యూనిఫామ్"},
+}
+
+# Vague needs -> the categories that answer them ("chali ga undi" -> something warm).
+NEED_ALIASES: dict[str, set[str]] = {
+    "chali": {"sweater", "hoodie"},
+    "చలి": {"sweater", "hoodie"},
+    "winter": {"sweater", "hoodie"},
+    "cold": {"sweater", "hoodie"},
 }
 
 _SPACE = re.compile(r"\s+")
 
+# Never fuzzy-matched to a category: colours, sizes, audiences, fabrics and everyday Tenglish /
+# English words that sit one or two letters away from an alias ("skirt"/"short" vs "shirt").
+_NO_FUZZ: frozenset[str] = frozenset(
+    {
+        # colours (palette keys and common spellings)
+        "black", "white", "grey", "gray", "charcoal", "navy", "blue", "teal", "green", "olive", "red",
+        "maroon", "wine", "pink", "peach", "orange", "yellow", "mustard", "purple", "lavender",
+        "brown", "tan", "beige", "cream", "golden", "silver", "rangu", "colour", "color", "colours",
+        # sizes and fit
+        "small", "medium", "large", "free", "size", "sizes", "slim", "loose", "tight", "long",
+        # audiences and fabrics
+        "men", "mens", "women", "womens", "ladies", "gents", "boys", "girls", "kids", "baby", "cotton",
+        "linen", "wool", "woolen", "silk", "denim", "polyester", "rayon", "fleece",
+        # Tenglish everyday words
+        "unda", "undi", "unnaya", "unnayi", "ledu", "levu", "kavali", "kavale", "kaavali", "kavalii",
+        "enti", "entha", "emiti", "ekkada", "chupinchu", "chupu", "chupinchandi", "ivvu", "ivvandi",
+        "pampu", "pampandi", "cheppu", "cheppandi", "naaku", "naku", "maaku", "makku", "meeru",
+        "manchi", "inka", "inkaa", "vere", "sare", "sari", "okay", "thanks", "price", "rate", "cost",
+        "photo", "photos", "pics", "owner", "shop", "menu", "hello", "hai",
+        # English words near an alias
+        "short", "shorts", "skirt", "skirts", "shift", "shirk", "share", "shared", "sweet", "sweets",
+        "sweat", "sweats", "sweaty", "sheet", "street", "jeep", "jean's", "plant", "paint", "point",
+        "print", "printed", "faint", "giant", "want", "wants", "pent", "rent", "tent", "hood", "hoods",
+        "hold", "body", "hobby", "hooded", "kurt", "curt", "cart", "card", "blows", "house", "mouse",
+        "rain", "coat", "coats", "unifor", "inform", "sure", "saw", "same", "save", "care", "sale",
+        "chair", "cheer", "dress", "dresses", "chudi",
+    }
+)
+
 
 def _norm(raw: str) -> str:
-    return _SPACE.sub(" ", raw.replace("‌", " ").strip().lower())
+    return _SPACE.sub(" ", raw.replace("\u200c", " ").strip().lower())
 
 
 def _singular(term: str) -> str:
@@ -131,16 +186,79 @@ def _singular(term: str) -> str:
     return term
 
 
-def canonical_category(raw: str | None) -> str | None:
-    """'Hoodies' -> 'hoodie', 'chokka' -> 'shirt', 'tee' -> 't-shirt'; unknown -> None."""
-    if not raw or not raw.strip():
-        return None
-    term = _norm(raw)
+def _exact_category(term: str) -> str | None:
     for candidate in (term, _singular(term)):
         for canon, aliases in CATEGORY_ALIASES.items():
             if candidate == canon or candidate in {_norm(a) for a in aliases}:
                 return canon
     return None
+
+
+def _distance(a: str, b: str, limit: int) -> int:
+    """Optimal-string-alignment distance (a swap of neighbours counts once), capped at limit+1."""
+    if abs(len(a) - len(b)) > limit:
+        return limit + 1
+    prev2: list[int] = []
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        cur = [i] + [0] * len(b)
+        for j, cb in enumerate(b, 1):
+            cur[j] = min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (ca != cb))
+            if i > 1 and j > 1 and ca == b[j - 2] and a[i - 2] == cb:
+                cur[j] = min(cur[j], prev2[j - 2] + 1)
+        if min(cur) > limit:
+            return limit + 1
+        prev2, prev = prev, cur
+    return prev[-1]
+
+
+def _fuzzy_category(term: str) -> str | None:
+    """One Latin word within edit distance 1 (4-6 letters) or 2 (7+) of exactly one category's
+    aliases. Multi-word text, Telugu script, digits and the `_NO_FUZZ` words never fuzzy-match."""
+    if not (term.isascii() and term.isalpha()) or term in _NO_FUZZ or _singular(term) in _NO_FUZZ:
+        return None
+    if len(term) < 4:
+        return None
+    limit = 1 if len(term) <= 6 else 2
+    best: dict[str, int] = {}
+    for canon, aliases in CATEGORY_ALIASES.items():
+        for alias in {canon} | {_norm(a) for a in aliases}:
+            if " " in alias or "-" in alias or not alias.isascii() or len(alias) < 4:
+                continue
+            d = _distance(term, alias, limit)
+            if d <= limit:
+                best[canon] = min(d, best.get(canon, d))
+    if not best:
+        return None
+    low = min(best.values())
+    winners = [c for c, d in best.items() if d == low]
+    return winners[0] if len(winners) == 1 else None  # ambiguous -> no guess
+
+
+def canonical_category(raw: str | None) -> str | None:
+    """'Hoodies' -> 'hoodie', 'chokka' -> 'shirt', 'tee' -> 't-shirt', 'shrt' -> 'shirt',
+    'jeens' -> 'jeans'; unknown -> None."""
+    if not raw or not raw.strip():
+        return None
+    term = _norm(raw)
+    return _exact_category(term) or _fuzzy_category(term)
+
+
+_LATIN_WORD = re.compile(r"[a-z]+")
+
+
+def categories_for_need(text: str | None) -> set[str]:
+    """Categories that answer a vague need in the text: 'chali ga undi' / 'చలి' / 'winter' /
+    'cold' -> {'sweater', 'hoodie'}. Empty when no need word is present."""
+    if not text:
+        return set()
+    t = _norm(text)
+    words = set(_LATIN_WORD.findall(t))
+    out: set[str] = set()
+    for need, cats in NEED_ALIASES.items():
+        if (need.isascii() and need in words) or (not need.isascii() and need in t):
+            out |= cats
+    return out
 
 
 def _terms(cat: str) -> set[str]:

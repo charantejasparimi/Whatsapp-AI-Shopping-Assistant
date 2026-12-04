@@ -19,15 +19,22 @@ See docs/whatsapp-agent/v2-implementation-plan.md section 4.
 """
 
 import re
+from dataclasses import replace as _replace
 from typing import Any
 
-from app.palette import COLOUR_INFO, normalize_size
-from app.whatsapp_catalogue import CATEGORY_ALIASES, canonical_category, diagnose_no_match
+from app.palette import COLOUR_INFO, normalize_size, size_sort
+from app.whatsapp_catalogue import (
+    CATEGORY_ALIASES,
+    canonical_category,
+    diagnose_no_match,
+)
 from app.whatsapp_interpreter import sanitize
 from app.whatsapp_replies import (
     colour_name,
+    has_photo,
     label,
     price,
+    render_bargain,
     render_clarify,
     render_details,
     render_no_match,
@@ -37,24 +44,34 @@ from app.whatsapp_replies import (
     t,
 )
 from app.whatsapp_rules import (
+    bargain_request,
+    both_request,
+    browse_clears,
     browse_request,
+    browse_unknown_tokens,
     budget_in,
+    cheapest_question,
     colour_in,
     detail_topic_hint,
+    fit_complaint,
     greeting_or_thanks,
     is_acknowledgement,
     is_affirmative,
     is_negative,
     is_owner_request,
-    is_purchase_intent,
     media_kind,
     mentions_language,
     norm,
     number_answer,
+    order_intent,
     parse_language,
+    photo_yes,
     resolve_quote,
+    restock_request,
     rule_action,
     size_in,
+    split_language,
+    sunday_question,
 )
 from app.whatsapp_types import (
     FILTER_FIELDS,
@@ -69,8 +86,8 @@ from app.whatsapp_types import (
     Interpreter,
     InterpretRequest,
     InterpretResult,
-    NumberPatch,
     Language,
+    NumberPatch,
     OutgoingImage,
     Pending,
     ProductFacts,
@@ -387,6 +404,34 @@ def _choose_language(state: DialogueState, lang: Language, resolved_by: str, pro
     return _out(t("choice", lang), "choice", state, "language_choice", resolved_by, provider_error=provider_error)
 
 
+async def _language_chosen(
+    inp: DialogueInput,
+    state: DialogueState,
+    lang: Language,
+    catalogue: Catalogue,
+    interpret: Interpreter,
+    resolved_by: str,
+    provider_error: str | None,
+) -> DialogueOutput:
+    """The first message must always be answered: with an enquiry kept from before the
+    language choice, skip the assistant/owner menu and answer it at once, after one short
+    line saying how to reach the owner. Without one, show the menu."""
+    enquiry = (state.pending_enquiry or "").strip()
+    if not enquiry:
+        return _choose_language(state, lang, resolved_by, provider_error)
+    state.language = lang
+    state.pending_enquiry = None
+    state.pending = None
+    follow = DialogueInput(text=enquiry[:500], stage="assistant", state=state, history=inp.history,
+                           is_forwarded=inp.is_forwarded)
+    out = await _assistant(follow, state, catalogue, interpret)
+    hint = t("owner_hint", lang)
+    out.reply = f"{hint}\n{out.reply}" if out.reply else hint
+    if out.provider_error is None:
+        out.provider_error = provider_error
+    return out
+
+
 async def _language(inp: DialogueInput, catalogue: Catalogue, interpret: Interpreter) -> DialogueOutput:
     """The language question is mandatory. Only a message that names a language (or a digit
     1/2/3, or Telugu script) answers it; anything else is kept as the enquiry and asked again.
@@ -404,6 +449,11 @@ async def _language(inp: DialogueInput, catalogue: Catalogue, interpret: Interpr
         return _out(t("language_again", "en"), "language", state, "unsupported_media", "rule")
     action, resolved_by, provider_error = rule_action(inp), "rule", None
     telugu = bool(_TELUGU.search(text))
+    split = split_language(text) if action is None else None
+    if split is not None:
+        # "English lo cheppu, shirt unda?": the language, and the rest is the enquiry.
+        _keep_enquiry(state, split[1])
+        return await _language_chosen(inp, state, split[0], catalogue, interpret, "rule", None)
     if action is None and not telugu and norm(text):
         result = await _ask_model(inp, state, "language", catalogue, interpret)
         action, provider_error = result.action, result.error
@@ -413,24 +463,24 @@ async def _language(inp: DialogueInput, catalogue: Catalogue, interpret: Interpr
         return _handover(state, _default_language(text, state.pending_enquiry), resolved_by, provider_error=provider_error)
     if action is not None and action.action == "language_choice" and action.language:
         if resolved_by == "rule" or mentions_language(text):
-            if _shopping_patch(action.filters):
-                _keep_enquiry(state, text)
-            return _choose_language(state, action.language, resolved_by, provider_error)
+            if resolved_by != "rule" and _shopping_patch(action.filters):
+                _keep_enquiry(state, text)  # "Telugu, blue hoodie" (a bare choice is caught by the rules)
+            return await _language_chosen(inp, state, action.language, catalogue, interpret, resolved_by,
+                                          provider_error)
         action = None  # "shirt" is not a language choice: keep it as the enquiry below
+    # Every other text (not a greeting/thanks) is the customer's first enquiry: never lose it.
+    if action is None or action.action not in ("greeting", "thanks"):
         _keep_enquiry(state, text)
     if telugu and (action is None or action.action != "language_choice"):
         # Telugu script that names no other language: they read Telugu.
-        if action is None or action.action != "greeting":
-            _keep_enquiry(state, text)
-        return _choose_language(state, "te", resolved_by, provider_error)
+        return await _language_chosen(inp, state, "te", catalogue, interpret, resolved_by, provider_error)
 
-    if action is not None and (action.action in SHOPPING_ACTIONS or _shopping_patch(action.filters)):
-        _keep_enquiry(state, text)
     asks = (state.pending.asks if state.pending and state.pending.kind == "language" else 0) + 1
     if asks < LANGUAGE_ASKS:
         state.pending = Pending(kind="language", asks=asks)
         return _out(t("language_again", "en"), "language", state, "language_choice", resolved_by, provider_error=provider_error)
-    return _choose_language(state, _onboarding_default(text, state.pending_enquiry), resolved_by, provider_error)
+    return await _language_chosen(inp, state, _onboarding_default(text, state.pending_enquiry), catalogue, interpret,
+                                  resolved_by, provider_error)
 
 
 # --------------------------------------------------------------------------- 3. choice
@@ -564,6 +614,13 @@ async def _assistant_turn(
     text = inp.text or ""
     lang = _lang(state, text)
 
+    # "ippudu English lo cheppu, any discount on this?": switch, then answer the rest.
+    split = split_language(text) if parse_language(text, "assistant") is None else None
+    if split is not None:
+        lang, text = split
+        state.language = original.language = lang
+        inp = _replace(inp, text=text)
+
     # Quote resolution first (it also informs the model).
     quote_kind, quote_ids = "none", []
     if inp.reply_to_id or inp.quoted_text:
@@ -574,28 +631,50 @@ async def _assistant_turn(
     probe = DialogueInput(text=text, stage="assistant", state=state, history=inp.history,
                           reply_to_id=inp.reply_to_id, quoted_text=inp.quoted_text, is_forwarded=inp.is_forwarded)
 
+    info = _shop_questions(text, original, lang)
+    if info is not None:
+        return info
     phone = _phone_answer(text, lang)
     if phone:
         return _out(phone, "assistant", original.model_copy(deep=True), "policy", "rule")
     if _asks_for_number(text):
         return _handover(original.model_copy(deep=True), lang)
 
+    service_open = _service_open(state)
+    if service_open:
+        out = _service_answer(text, state, lang)
+        if out is not None:
+            return out
+
+    if order_intent(text):
+        out = await _order(text, state, catalogue, lang, quote_kind, quote_ids)
+        if out is not None:
+            return out
+
     early = await _pending_answer(inp, state, catalogue, lang)
     if early is not None:
         return early
-    if is_purchase_intent(text):
-        out = await _purchase_start(state, catalogue, lang, quote_kind, quote_ids)
-        if out is not None:
-            return out
+
+    if not service_open:
+        for step in (_bargain, _restock, _fit, _negation):
+            out = await step(text, state, catalogue, lang, quote_kind, quote_ids)
+            if out is not None:
+                return out
 
     compared = await _comparison(text, state, catalogue, lang)
     if compared is not None:
         return compared
+    shown = await _over_shown(text, state, catalogue, lang)
+    if shown is not None:
+        return shown
+    cheaper = await _cheaper_than(text, state, original, catalogue, lang)
+    if cheaper is not None:
+        return cheaper
     action = rule_action(probe) or await _cheaper_action(text, state, catalogue)
-    if action is None:
-        more = browse_request(text)
-        if more:
-            return await _browse(more == "more", state, catalogue, lang)
+    if action is None and not service_open:
+        browse = await _browse_request(text, state, catalogue, lang)
+        if browse is not None:
+            return browse
     resolved_by = "rule"
     provider_error = None
     if action is None:
@@ -603,6 +682,10 @@ async def _assistant_turn(
         action, provider_error = result.action, result.error
         resolved_by = "model"
         if action is None:
+            if service_open and not _shopping_switch(text):
+                out = _service_note(text, state, lang, "fallback")
+                out.provider_error = provider_error
+                return out
             return await _fallback(inp, original, catalogue, lang, quote_kind, quote_ids, provider_error)
 
     if (
@@ -612,63 +695,689 @@ async def _assistant_turn(
         and state.pending.kind in ("owner_offer", "service")
     ):
         return _service_handover(original.model_copy(deep=True), lang, resolved_by)
+    if service_open and action.action in ("search", "refine", "details", "select", "clarify", "unrelated") \
+            and not _shopping_switch(text):
+        # An open service enquiry has priority: "20 M, 20 L" is its sizes, not a stock search.
+        out = _service_note(text, state, lang, resolved_by)
+        out.provider_error = provider_error
+        return out
 
     out = await _dispatch(action, inp, state, original, catalogue, lang, quote_kind, quote_ids, resolved_by)
     out.provider_error = provider_error
     return out
 
 
-# ---- pending purchase / service answers -------------------------------------------------
+# ---- shop questions ---------------------------------------------------------------------
+
+
+def _shop_topics(text: str) -> list[str]:
+    try:
+        from app.whatsapp_notes import shop_topics
+    except Exception:  # noqa: BLE001
+        return []
+    try:
+        return list(shop_topics(text))
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def _shop_multi(text: str, lang: Language) -> str | None:
+    """Every configured shop fact the text asks about (whatsapp_notes). Tests patch this."""
+    try:
+        from app.whatsapp_notes import shop_info_multi
+    except Exception:  # noqa: BLE001
+        return None
+    try:
+        return shop_info_multi(text, lang)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _shop_questions(text: str, original: DialogueState, lang: Language) -> DialogueOutput | None:
+    """'address and phone', 'timings and address', 'phone number ivvandi. aadivaram open aa?':
+    answer every part. Sunday/holiday questions get the hours plus "owner confirms"."""
+    if len(norm(text).split()) > 14:
+        return None
+    topics = _shop_topics(text)
+    asked = [tp for tp in topics if tp in ("location", "hours", "phone")]
+    sunday = bool(asked) and ("sunday" in topics or sunday_question(text))
+    if not asked or (len(asked) < 2 and not sunday) or _SERVICE_ASK.search(text) and _service_kind_said(text):
+        return None
+    state = original.model_copy(deep=True)
+    info = _shop_multi(text, lang)
+    parts = [info] if info else []
+    answered = info is not None and "sunday" in topics
+    unknown = [tp for tp in topics if tp in ("location", "hours", "phone") and not _shop_info(tp, lang)]
+    if unknown:
+        names = [t(f"topic_{tp}", lang) for tp in unknown]
+        joined = names[0] if len(names) == 1 else ", ".join(names[:-1]) + f" {t('and_word', lang)} " + names[-1]
+        parts.append(t("policy_unknown", lang, topic=joined))
+    if sunday and not answered:
+        parts.append(t("sunday_owner", lang))
+    state.pending = Pending(kind="owner_offer") if unknown or sunday else None
+    return _out("\n".join(parts), "assistant", state, "policy", "rule")
+
+
+# ---- service enquiries ------------------------------------------------------------------
+
+
+def _service_open(state: DialogueState) -> bool:
+    """A service enquiry is open while our last question was about it (its next field, or the
+    offer to pass it to the owner)."""
+    return state.service is not None and state.pending is not None and state.pending.kind in ("service", "owner_offer")
+
+
+_SHOP_SWITCH = re.compile(
+    r"\b(unda|undaa|undha|available|stock|chupinch\w*|chupi\w*|show|readymade|ready made|buy|kontanu)\b"
+    r"|ఉందా|చూపించ|స్టాక్",
+    re.IGNORECASE,
+)
+
+
+def _shopping_switch(text: str) -> bool:
+    """The customer clearly turned to shopping ("hoodie unda?", "shirts chupinchu") rather than
+    adding to the service enquiry ("50 షర్ట్ లు", "sizes: 20 M, 20 L")."""
+    if browse_request(text):
+        return True
+    if re.search(r"\d", text or "") or _DESIGN.search(text or ""):
+        return False
+    return bool(_categories_in(text)) and bool(_SHOP_SWITCH.search(text or ""))
+
+
+_DESIGN = re.compile(
+    r"\b(logo|design|desgin|name|peru|print|printing|photo|picture|text|letters|emblem|badge|embroider\w*|"
+    r"school|college|company|team|font|colour|color|model|style|pattern)\b|లోగో|డిజైన్|పేరు|బొమ్మ|ప్రింట్|స్కూల్|కాలేజ్",
+    re.IGNORECASE,
+)
+_DATE = re.compile(
+    r"\b(before|by|on|till|until|within|lopu|lopala|varaku|monday|tuesday|wednesday|thursday|friday|saturday|"
+    r"sunday|tomorrow|repu|ellundi|next week|this week|week|weeks|days|month|date|tariku|jan\w*|feb\w*|mar\w*|"
+    r"apr\w*|may|jun\w*|jul\w*|aug\w*|sep\w*|oct\w*|nov\w*|dec\w*|\d{1,2}(st|nd|rd|th))\b"
+    r"|రేపు|ఎల్లుండి|వారం|తేదీ|లోపు|వరకు|రోజుల",
+    re.IGNORECASE,
+)
+_SAMPLE = re.compile(r"\b(sample|old piece|model piece|measurement\w*|kolath\w*)\b|శాంపిల్|కొలత", re.IGNORECASE)
+_SIZE_TOKENS = frozenset({"xxs", "xs", "s", "m", "l", "xl", "xxl", "2xl", "3xl", "xxxl", "4xl", "small", "medium",
+                          "large"})
+
+
+def _size_clause(clause: str) -> bool:
+    toks = norm(clause).split()
+    sizes = [x for x in toks if x in _SIZE_TOKENS]
+    if not sizes:
+        return False
+    return len(sizes) >= 2 or any(x in ("size", "sizes", "సైజు", "సైజులు") for x in toks) or any(
+        x.isdigit() for x in toks) or len(toks) <= 2
+
+
+def _service_facts(text: str, service: ServiceFields) -> dict[str, Any]:
+    """What a service message adds, clause by clause: sizes ("20 M, 20 L"), a count ("50 షర్ట్
+    లు"), a date ("before the 15th"), a design ("స్కూల్ లోగో"), a sample/measurements, else a
+    note. Empty when the message carries nothing for the enquiry."""
+    clauses = [c.strip() for c in re.split(r"[,;\n]+|\band\b|\. ", text or "") if norm(c)]
+    sizes: list[str] = []
+    numbers_in_sizes = 0
+    out: dict[str, Any] = {}
+    notes: list[str] = []
+    for c in clauses:
+        clean = " ".join(c.replace("₹", "").split())[:80]
+        if _size_clause(c):
+            sizes.append(re.sub(r"(?i)^\s*sizes?\s*[:\-]?\s*", "", clean))
+            numbers_in_sizes += sum(int(x) for x in re.findall(r"(?<![\d])(\d{1,4})(?![\d])", c))
+            continue
+        if _SAMPLE.search(c):
+            notes.append(clean)
+            if service.kind == "tailoring" and not service.sizes:
+                out["sizes"] = clean
+            continue
+        if _DATE.search(c) and not _DESIGN.search(c):
+            out["date"] = clean
+            continue
+        nums = [int(x) for x in re.findall(r"(?<![\d])(\d{1,5})(?![\d]|st|nd|rd|th)", c)]
+        if _DESIGN.search(c):
+            design = re.sub(r"\d+", "", clean).strip(" ,.-")
+            design = " ".join(w for w in design.split() if not _categories_in(w)) or design
+            if design:
+                out["design"] = design[:80]
+            if len(nums) == 1 and 1 <= nums[0] <= 10_000:
+                out["quantity"] = nums[0]
+            continue
+        if len(nums) == 1 and 1 <= nums[0] <= 10_000 and len(norm(c).split()) <= 5:
+            out["quantity"] = nums[0]
+            continue
+        if not (is_acknowledgement(c) or is_affirmative(c) or _service_question(c)):
+            notes.append(clean)
+    if sizes:
+        out["sizes"] = ", ".join(sizes)[:80]
+        if not service.quantity and numbers_in_sizes and "quantity" not in out and numbers_in_sizes <= 10_000:
+            out["quantity"] = numbers_in_sizes
+    if notes:
+        out["notes"] = notes
+    return out
+
+
+def _merge_service(service: ServiceFields, facts: dict[str, Any]) -> ServiceFields:
+    data = service.model_dump()
+    for k, v in facts.items():
+        if k == "notes":
+            data["notes"] = [*data.get("notes", []), *[n for n in v if n not in data.get("notes", [])]][-8:]
+        elif v is not None:
+            data[k] = v
+    try:
+        return ServiceFields.model_validate(data)
+    except ValueError:
+        return service
+
+
+def _service_answer(text: str, state: DialogueState, lang: Language) -> DialogueOutput | None:
+    """Answers during an open service enquiry, before any model call."""
+    service = state.service
+    if service is None:
+        return None
+    if is_owner_request(text) or is_acknowledgement(text) or is_affirmative(text):
+        return _service_handover(state.model_copy(deep=True), lang, "rule")
+    if is_negative(text):
+        new = state.model_copy(deep=True)
+        new.pending = None
+        return _out(t("ack", lang), "assistant", new, "thanks", "rule")
+    if _shopping_switch(text) or greeting_or_thanks(text) or parse_language(text, "assistant") \
+            or _service_kind_said(text):
+        return None  # shopping, a greeting/language, or a (new) service kind: the model reads it
+    if _service_question(text):
+        new = state.model_copy(deep=True)
+        new.pending = Pending(kind="owner_offer")
+        return _out(t("service_no_new", lang), "assistant", new, "service_enquiry", "rule")
+    facts = _service_facts(text, service)
+    n = number_answer(text)
+    missing = _service_missing(service)
+    if n is not None and missing in ("quantity", "sizes") and not facts.get("sizes"):
+        facts = {"quantity": n} if missing == "quantity" and 1 <= n <= 10_000 else {"sizes": norm(text)[:80]}
+    if not facts or set(facts) == {"notes"}:
+        return None  # let the model read it; an unclear reply is noted below
+    new = state.model_copy(deep=True)
+    new.service = _merge_service(service, facts)
+    new.pending = Pending(kind="service")
+    return _out(render_service(new.service, lang), "assistant", new, "service_enquiry", "rule")
+
+
+def _service_note(text: str, state: DialogueState, lang: Language, resolved_by: str) -> DialogueOutput:
+    """Keep what the customer said in the enquiry's notes (never a stock search) and ask the
+    next missing detail."""
+    new = state.model_copy(deep=True)
+    service = new.service or ServiceFields()
+    facts = _service_facts(text, service)
+    if not facts and norm(text):
+        facts = {"notes": [" ".join(text.split())[:80]]}
+    new.service = _merge_service(service, facts)
+    new.pending = Pending(kind="service")
+    return _out(render_service(new.service, lang), "assistant", new, "service_enquiry", resolved_by)
+
+
+# ---- pending answers ----------------------------------------------------------------------
+
+
+def _photos_sent(state: DialogueState, replies: int = 3) -> set[int]:
+    """Products whose photo went out in the last `replies` replies, read from state.refs: a
+    reply is its text message followed by one single-product reference per photo."""
+    groups: list[tuple[set[int], set[int]]] = []  # (shown in the text, photos)
+    for ref in state.refs:
+        if groups and len(ref.p) == 1 and ref.p[0] in groups[-1][0] and ref.p[0] not in groups[-1][1]:
+            groups[-1][1].add(ref.p[0])
+            continue
+        groups.append((set(ref.p), set()))
+    sent: set[int] = set()
+    for _, photos in groups[-replies:]:
+        sent |= photos
+    return sent
+
+
+def _question_pending(reply: str, lang: Language, ids: list[int], photo_ids: list[int]) -> Pending | None:
+    """The question this reply ends with, remembered so a bare "haa" answers it."""
+    last = (reply or "").rstrip().rsplit("\n", 1)[-1]
+    if last.endswith(t("ask_size", lang)):
+        return Pending(kind="question", field="size", options=ids[:3])
+    if last.endswith(t("ask_colour", lang)):
+        return Pending(kind="question", field="colour", options=ids[:3])
+    if last.endswith(t("ask_which", lang)) and len(ids) > 1:
+        return Pending(kind="reference", options=ids[:3])
+    if last.endswith(t("ask_photo_or_details", lang)) and photo_ids:
+        return Pending(kind="photo", options=photo_ids[:3])
+    if last.endswith(t("ask_more_details", lang)) and ids:
+        return Pending(kind="question", options=ids[:1])
+    if last.endswith(t("browse_more_question", lang)):
+        return Pending(kind="more")
+    return None
+
+
+def _joined(options: list[str]) -> str:
+    return " / ".join(options)
 
 
 async def _pending_answer(
     inp: DialogueInput, state: DialogueState, catalogue: Catalogue, lang: Language
 ) -> DialogueOutput | None:
     """Answers to our own last question that need no model: the size/colour asked before an
-    order handover, and short service answers ("1", "38", "ఒకటి", "entha avtundi", "ok")."""
+    order handover, "haa" to a photo offer / a size, colour or "which one?" question / "more?"."""
     text = inp.text or ""
     pending = state.pending
     if pending is None:
         return None
+    yes = is_affirmative(text) or is_acknowledgement(text)
     if pending.kind == "owner_offer" and pending.field in ("size", "colour") and state.selected is not None:
-        # We asked "which size/colour?" before passing an order to the owner. Ask only once.
+        # We asked "which size/colour?" before passing an order to the owner.
         if is_negative(text):
             new = state.model_copy(deep=True)
             new.pending = None
             return _out(t("ack", lang), "assistant", new, "thanks", "rule")
-        if is_owner_request(text) or is_affirmative(text) or pending.field == "size" and size_in(text) \
-                or pending.field == "colour" and colour_in(text) or len(norm(text).split()) <= 3:
-            size = size_in(text) if pending.field == "size" else None
-            colour = colour_in(text) if pending.field == "colour" else None
+        size = size_in(text) if pending.field == "size" else None
+        colour = colour_in(text) if pending.field == "colour" else None
+        if yes and not (size or colour) and pending.asks == 0:
+            # "haa" is not a size: ask once more, more simply.
+            p = (await _facts(catalogue, [state.selected])).get(state.selected)
+            if p is not None:
+                new = state.model_copy(deep=True)
+                new.pending = Pending(kind="owner_offer", field=pending.field, asks=1)
+                if pending.field == "size":
+                    from app.whatsapp_replies import _sizes as fmt_sizes
+
+                    opts = fmt_sizes([s for v in p.available() for s, _ in v.sizes]).split(", ")
+                    reply = t("ask_size_simple", lang, options=_joined(opts))
+                else:
+                    opts = [colour_name(v.colour_key, lang) for v in p.available() if v.colour_key != "untagged"]
+                    reply = t("ask_colour_simple", lang, options=_joined(list(dict.fromkeys(opts))))
+                return _out(reply, "assistant", new, "select", "rule", shown_product_ids=[p.id])
+        if is_owner_request(text) or yes or size or colour or len(norm(text).split()) <= 3:
             return await _purchase_finish(state, catalogue, lang, state.selected, size=size, colour=colour)
         return None
-    if pending.kind == "service" and state.service is not None:
-        service = state.service
-        if is_acknowledgement(text) or is_affirmative(text):
-            return _service_handover(state.model_copy(deep=True), lang, "rule")
-        if _service_question(text):
+    if pending.kind == "photo" and pending.options:
+        if is_negative(text):
             new = state.model_copy(deep=True)
-            new.pending = Pending(kind="owner_offer")
-            return _out(t("service_no_new", lang), "assistant", new, "service_enquiry", "rule")
-        n = number_answer(text)
-        missing = _service_missing(service)
-        if n is not None and missing in ("quantity", "sizes"):
+            new.pending = None
+            return _out(t("ack", lang), "assistant", new, "thanks", "rule")
+        if photo_yes(text):
+            return await _send_photo(pending.options[0], state, catalogue, lang)
+        return None
+    if pending.kind == "more":
+        if is_negative(text):
             new = state.model_copy(deep=True)
-            data = service.model_dump()
-            if missing == "quantity" and 1 <= n <= 10_000:
-                data["quantity"] = n
-            else:
-                data["sizes"] = norm(text)[:80]
-            new.service = ServiceFields.model_validate(data)
-            new.pending = Pending(kind="service")
-            return _out(render_service(new.service, lang), "assistant", new, "service_enquiry", "rule")
+            new.pending = None
+            return _out(t("ack", lang), "assistant", new, "thanks", "rule")
+        if yes or photo_yes(text):
+            return await _browse(True, False, None, state, catalogue, lang)
+        return None
+    if not yes or size_in(text) or colour_in(text):
+        return None
+    if pending.kind == "question" and pending.field in ("size", "colour") and pending.options:
+        if pending.asks >= 1:
+            return None
+        products = await _options(catalogue, list(pending.options))
+        new = state.model_copy(deep=True)
+        new.pending = Pending(kind="question", field=pending.field, options=pending.options, asks=1)
+        if pending.field == "size":
+            from app.whatsapp_replies import _sizes as fmt_sizes
+
+            sizes = {s for p in products for v in p.available(state.filters.size, state.filters.colour)
+                     for s, _ in v.sizes}
+            reply = t("ask_size_simple", lang, options=_joined(fmt_sizes(sizes).split(", ")) if sizes else "")
+        else:
+            colours = [colour_name(v.colour_key, lang) for p in products
+                       for v in p.available(state.filters.size, None) if v.colour_key != "untagged"]
+            reply = t("ask_colour_simple", lang, options=_joined(list(dict.fromkeys(colours))))
+        return _out(reply.strip(), "assistant", new, "clarify", "rule")
+    if pending.kind == "question" and pending.field is None and pending.options:
+        return await _details(pending.options[0], TurnAction(action="details", detail_topic="general"), inp,
+                              state, catalogue, lang, "rule")
+    if pending.kind == "reference" and len(pending.options) > 1:
+        new = state.model_copy(deep=True)
+        new.pending = Pending(kind="reference", options=pending.options)
+        opts = [str(n) for n in range(1, len(pending.options) + 1)]
+        return _out(t("ask_which_simple", lang, options=_joined(opts)), "assistant", new, "clarify", "rule",
+                    option_product_ids=list(pending.options))
     return None
 
 
+async def _send_photo(pid: int, state: DialogueState, catalogue: Catalogue, lang: Language) -> DialogueOutput:
+    """The product's photo, unless it already went out in the last three replies (then text)."""
+    new = state.model_copy(deep=True)
+    new.pending = None
+    found = await catalogue.get([pid])
+    if not found or found[0].archived or not found[0].available():
+        name = _pname(found[0], lang) if found else t("item_noun", lang)
+        return _out(t("no_longer_available", lang, name=name), "assistant", new, "details", "rule")
+    p = found[0]
+    new.selected = p.id
+    if pid in _photos_sent(state):
+        new.pending = Pending(kind="question", options=[p.id])
+        return _out(t("photo_already_sent", lang, name=_pname(p, lang)), "assistant", new, "details", "rule",
+                    shown_product_ids=[p.id])
+    img = _image(p, Filters(), lang, prefer_colour=state.selected_colour if state.selected == p.id else None)
+    if img is None:
+        return _out(render_details(p, "photo", lang), "assistant", new, "details", "rule", shown_product_ids=[p.id])
+    return _out(render_details(p, "photo", lang), "assistant", new, "details", "rule", shown_product_ids=[p.id],
+                images=[img])
+
+
+# ---- product in view ----------------------------------------------------------------------
+
+
+async def _current_product(
+    text: str, state: DialogueState, catalogue: Catalogue, quote_kind: str, quote_ids: list[int]
+) -> ProductFacts | None:
+    """The product a short follow-up is about: named in the text > quoted > selected > the
+    single (or first) shown result."""
+    named = await _named_products(text, state, catalogue)
+    if len(named) == 1:
+        return named[0]
+    pid = None
+    if quote_kind == "single":
+        pid = quote_ids[0]
+    elif state.selected is not None:
+        pid = state.selected
+    elif state.last_results:
+        pid = state.last_results[0]
+    if pid is None:
+        return None
+    return (await _facts(catalogue, [pid])).get(pid)
+
+
+async def _bargain(text, state, catalogue, lang, quote_kind, quote_ids) -> DialogueOutput | None:
+    """'takkuva cheyandi' / 'discount' / 'rate taggincha' / 'తగ్గించండి': the product in view,
+    its listed price, and an owner offer for the discount."""
+    if not bargain_request(text) or len(norm(text).split()) > 12:
+        return None
+    p = await _current_product(text, state, catalogue, quote_kind, quote_ids)
+    state.pending = Pending(kind="owner_offer")
+    if p is None or p.archived:
+        return _out(render_policy("discount", None, lang), "assistant", state, "policy", "rule")
+    state.selected = p.id
+    return _out(render_bargain(p, lang), "assistant", state, "policy", "rule", shown_product_ids=[p.id])
+
+
+async def _restock(text, state, catalogue, lang, quote_kind, quote_ids) -> DialogueOutput | None:
+    """'jeans eppudu vastayi' / 'when will it be back' / 'notify me' after a no-match or about
+    an out-of-stock item: say it is not in stock and offer to ask the owner."""
+    if not restock_request(text):
+        return None
+    cats = _categories_in(text)
+    kind = None
+    if cats:
+        canon = min(cats)
+        if await catalogue.search(Filters(category=canon), 1) and not state.last_no_match:
+            return None  # it is in stock: let the normal flow show it
+        kind = _category_label(canon, lang)
+    elif state.last_no_match:
+        from app.whatsapp_replies import _filter_summary
+
+        kind = _filter_summary(state.filters, lang)
+    else:
+        p = await _current_product(text, state, catalogue, quote_kind, quote_ids)
+        if p is None or (p.available() and not p.archived):
+            return None
+        kind = _pname(p, lang)
+    state.pending = Pending(kind="owner_offer")
+    return _out(t("restock_ask", lang, kind=kind[:1].upper() + kind[1:] if lang != "te" else kind), "assistant",
+                state, "policy", "rule")
+
+
+async def _fit(text, state, catalogue, lang, quote_kind, quote_ids) -> DialogueOutput | None:
+    """'S size naku chinnadi' (S is too small): bigger sizes of the same product, or none."""
+    fit = fit_complaint(text)
+    if fit is None:
+        return None
+    direction, size = fit
+    p = await _current_product(text, state, catalogue, quote_kind, quote_ids)
+    if p is None or p.archived:
+        return None
+    sizes = sorted({s for v in p.available() for s, _ in v.sizes}, key=lambda s: (size_sort(s), s))
+    rank = size_sort(normalize_size(size))
+    if direction == "small":
+        others = [s for s in sizes if size_sort(s) > rank and size_sort(s) < 1000]
+    else:
+        others = [s for s in sizes if size_sort(s) < rank]
+    name = _pname(p, lang)
+    state.selected = p.id
+    if not others:
+        state.pending = Pending(kind="owner_offer")
+        key = "fit_none_bigger" if direction == "small" else "fit_none_smaller"
+        return _out(t(key, lang, name=name, size=normalize_size(size)), "assistant", state, "details", "rule",
+                    shown_product_ids=[p.id])
+    state.pending = Pending(kind="question", field="size", options=[p.id])
+    key = "fit_bigger" if direction == "small" else "fit_smaller"
+    return _out(t(key, lang, name=name, sizes=", ".join(others)), "assistant", state, "details", "rule",
+                shown_product_ids=[p.id])
+
+
+_NEG_AFTER = re.compile(r"^(vaddu|vadhu|vaddhu|vaddule|వద్దు|వద్దులే|అక్కర్లేదు|akkarledu|venda|nahi)$")
+_NEG_BEFORE = ("dont want", "do not want", "no more", "not interested in", "dont show", "do not show", "no")
+
+
+def _rejected(text: str) -> set[str]:
+    """Clothing types the customer refuses: "I don't want shirts", "shirts vaddu", "షర్ట్ వద్దు"."""
+    toks = norm(text).split()
+    out: set[str] = set()
+    for i, tok in enumerate(toks):
+        cats = _categories_in(tok) or (_categories_in(f"{tok} {toks[i + 1]}") if i + 1 < len(toks) else set())
+        if not cats:
+            continue
+        after = toks[i + 1: i + 4]
+        before = " ".join(toks[max(0, i - 4): i])
+        if any(_NEG_AFTER.match(w) for w in after) or any(
+                before.endswith(p) or f"{p} " in f"{before} " for p in _NEG_BEFORE if p != "no") or (
+                i > 0 and toks[i - 1] == "no"):
+            out |= cats
+    return out
+
+
+async def _negation(text, state, catalogue, lang, quote_kind, quote_ids) -> DialogueOutput | None:
+    """'I don't want shirts' / 'shirts vaddu' / a bare 'వద్దు' after shirts were shown: never
+    show that clothing type again, and clear it from the request."""
+    rejected = _rejected(text)
+    if not rejected and is_negative(text) and state.pending is None and state.filters.category:
+        rejected = {canonical_category(state.filters.category) or state.filters.category}
+    if not rejected:
+        return None
+    state.excluded = list(dict.fromkeys([*state.excluded, *sorted(rejected)]))[-5:]
+    if state.filters.category and (canonical_category(state.filters.category) or state.filters.category) in rejected:
+        state.filters = state.filters.model_copy(update={"category": None})
+    shown = await _options(catalogue, list(state.last_results))
+    if any(_excluded(p, state) for p in shown):
+        state.last_results, state.selected, state.selected_colour = [], None, None
+    if _categories_in(text) - rejected:
+        return None  # "no shirts, show hoodies": the rest of the message is still a request
+    state.pending = None
+    kinds = ", ".join(_category_label(c, lang) for c in sorted(rejected))
+    return _out(t("category_excluded", lang, kind=kinds), "assistant", state, "refine", "rule")
+
+
+def _excluded(p: ProductFacts, state: DialogueState) -> bool:
+    return any(_category_fits(p, c) for c in state.excluded)
+
+
+# ---- questions over the shown results -----------------------------------------------------
+
+
+async def _over_shown(text: str, state: DialogueState, catalogue: Catalogue, lang: Language) -> DialogueOutput | None:
+    """'Which is cheapest?' / 'ఏది తక్కువ' over the shown results -> the cheapest one, directly.
+    'compare both' / 'show me both' -> both lines."""
+    if len(state.last_results) < 2:
+        return None
+    if cheapest_question(text) and len(await _named_products(text, state, catalogue)) < 2:
+        shown = [p for p in await _options(catalogue, list(state.last_results)) if p.price is not None
+                 and not p.archived and p.available()]
+        if not shown:
+            return None
+        p = min(shown, key=lambda x: x.price)
+        state.selected, state.pending = p.id, None
+        return _out(t("cheapest_of_shown", lang, name=_pname(p, lang), price=price(p)), "assistant", state,
+                    "details", "rule", shown_product_ids=[p.id])
+    if both_request(text):
+        a, b = (await _options(catalogue, list(state.last_results)))[:2]
+        return _compare_two(a, b, text, state, lang)
+    return None
+
+
+_CHEAPER_THAN = re.compile(
+    r"\b(?:cheaper|less|lower|low price|takkuva|thakkuva)\b.*?\b(?:than|kante|kanna)\b\s+(?P<x>.+)"
+    r"|(?P<y>.+?)\s*\b(?:kante|kanna)\b\s*(?:takkuva|thakkuva|cheap\w*)"
+    r"|(?P<z>.+?)\s*(?:కంటే|కన్నా)\s*తక్కువ",
+    re.IGNORECASE,
+)
+
+
+async def _cheaper_than(
+    text: str, state: DialogueState, original: DialogueState, catalogue: Catalogue, lang: Language
+) -> DialogueOutput | None:
+    """'cheaper than the hoodie' / 'hoodie kante takkuva': items under X's price (X itself and
+    anything not cheaper left out); none -> 'Nothing cheaper than X right now'."""
+    m = _CHEAPER_THAN.search(text or "")
+    if not m:
+        return None
+    named = await _named_products(m.group("x") or m.group("y") or m.group("z") or "", state, catalogue)
+    if len(named) != 1 or named[0].price is None or named[0].price <= 1:
+        return None
+    x = named[0]
+    f = state.filters.model_copy(update={"budget": float(x.price) - 1})
+    hits = [p for p in await catalogue.search(f, 6) if p.id != x.id and p.price is not None and p.price < x.price
+            and not _excluded(p, state)][:3]
+    if not hits:
+        return _out(t("nothing_cheaper", lang, name=_pname(x, lang), price=price(x)), "assistant",
+                    original.model_copy(deep=True), "search", "rule", shown_product_ids=[x.id])
+    return _show(hits, f, state, lang, "refine", "rule", text=text)
+
+
+def _show(hits: list[ProductFacts], f: Filters, state: DialogueState, lang: Language, action: str,
+          resolved_by: str, text: str = "", known: Filters | None = None, question: str | None = None,
+          ) -> DialogueOutput:
+    """Show up to three products: state, photos (never one sent in the last 3 replies), the
+    next question remembered as a pending question."""
+    ids = [p.id for p in hits]
+    state.filters = f
+    state.last_results, state.last_no_match = ids, False
+    if len(hits) == 1:
+        state.selected = ids[0]
+        state.selected_colour = f.colour or _single_colour(hits[0], f)
+    else:
+        state.selected, state.selected_colour = None, None
+    sent = _photos_sent(state)
+    images = [img for p in hits if p.id not in sent and (img := _image(p, f, lang))][:MAX_IMAGES]
+    offer = None if images or not any(p.id in sent for p in hits) else False
+    reply = render_results(hits, f, lang, photos=bool(images), known=known, offer_photo=offer, question=question)
+    photo_ids = [p.id for p in hits if has_photo(p) and p.id not in sent]
+    state.pending = _question_pending(reply, lang, ids, photo_ids)
+    return _out(reply, "assistant", state, action, resolved_by, shown_product_ids=ids, images=images)
+
+
+# ---- browse -------------------------------------------------------------------------------
+
+
+async def _browse_request(text: str, state: DialogueState, catalogue: Catalogue, lang: Language) -> DialogueOutput | None:
+    """'anni chupinchu' / 'what all do you have' / 'show me all Adidas products' / 'chali ki
+    batalu': a browse page, a brand page, or the categories for a vague need."""
+    kind = browse_request(text)
+    brand = None
+    if kind is None:
+        unknown = [w for w in browse_unknown_tokens(text) if len(w) >= 3]
+        if len(unknown) == 1 and not _categories_in(text) and browse_request(text, allow=unknown):
+            hits = await catalogue.search(Filters(brand=unknown[0]), 1)
+            if hits and hits[0].brand:
+                kind, brand = "all", hits[0].brand
+    if kind is not None:
+        return await _browse(kind == "more", browse_clears(text) or brand is not None, brand, state, catalogue, lang)
+    return await _need(text, state, catalogue, lang)
+
+
+async def _need(text: str, state: DialogueState, catalogue: Catalogue, lang: Language) -> DialogueOutput | None:
+    """'chali ki batalu' / 'చలికి బట్టలు' / 'for winter': sweaters and hoodies."""
+    if _categories_in(text):
+        return None
+    try:
+        from app.whatsapp_catalogue import categories_for_need
+    except Exception:  # noqa: BLE001
+        return None
+    cats = sorted(categories_for_need(text))
+    if not cats:
+        return None
+    size = size_in(text)
+    pools = [[p for p in await catalogue.search(Filters(category=c, size=size), 3) if not _excluded(p, state)]
+             for c in cats]
+    hits: list[ProductFacts] = []
+    for row in range(3):
+        for pool in pools:
+            if row < len(pool) and pool[row].id not in {p.id for p in hits}:
+                hits.append(pool[row])
+    if not hits:
+        return None
+    return _show(hits[:3], Filters(size=size), state, lang, "search", "rule")
+
+
+async def _browse(
+    more: bool, clear: bool, brand: str | None, state: DialogueState, catalogue: Catalogue, lang: Language
+) -> DialogueOutput:
+    """Up to three in-stock items: 'anni'/'vere' clears the filters (different clothing types
+    first), a brand keeps only the brand, 'inka/more' is the next page (skips what was shown)."""
+    f = Filters(brand=brand) if brand else (Filters() if clear else state.filters)
+    seen = set(state.last_results) | {pid for r in state.refs for pid in r.p} if more else set()
+    pool = [p for p in await catalogue.search(f, 30 + len(seen)) if p.id not in seen and not _excluded(p, state)]
+    if not f.category:
+        first: list[ProductFacts] = []
+        kinds: set[str] = set()
+        for p in pool:
+            kind = canonical_category(p.category) or (p.category or "").lower()
+            if kind not in kinds:
+                kinds.add(kind)
+                first.append(p)
+        pool = first + [p for p in pool if p not in first]
+    hits = pool[:3]
+    if not hits:
+        state.filters, state.pending = f, None
+        if more:
+            from app.whatsapp_replies import _filter_summary
+
+            return _out(t("browse_no_more", lang, summary=_filter_summary(f, lang)), "assistant", state, "search", "rule")
+        return _out(render_no_match(f, None, 0, lang), "assistant", state, "search", "rule")
+    question = t("browse_more_question", lang) if len(pool) > 3 else None
+    return _show(hits, f, state, lang, "search", "rule", question=question)
+
+
+# ---- orders -------------------------------------------------------------------------------
+
+
+async def _order(
+    text: str, state: DialogueState, catalogue: Catalogue, lang: Language, quote_kind: str, quote_ids: list[int]
+) -> DialogueOutput | None:
+    """'teal M teesukuntanu' / 'raincoat teesukuntanu' / 'I'll take the blue hoodie in XL' /
+    'place the order': resolve the product (named > quoted > selected > single result), apply a
+    colour/size given in the message, then the order summary and handover (asking once for a
+    missing size/colour). None when no product is in view: the model decides."""
+    size = size_in(text)
+    colour = colour_in(text)
+    if colour == "untagged":
+        colour = None
+    named = await _named_products(text, state, catalogue)
+    if (size or colour) and len(named) > 1:
+        fits = [p for p in named if p.available(size, colour)]
+        named = fits or named
+    if len(named) == 1:
+        return await _purchase_start(state, catalogue, lang, "single", [named[0].id], size=size, colour=colour)
+    if len(named) > 1:
+        return await _clarify_reference([p.id for p in named][:3], state, catalogue, lang, "rule")
+    if _categories_in(text):
+        return None  # a named type we could not find: the model searches for it
+    if quote_kind == "none" and state.selected is None and len(state.last_results) > 1 and (size or colour):
+        fits = [p.id for p in await _options(catalogue, list(state.last_results)) if p.available(size, colour)]
+        if len(fits) == 1:
+            return await _purchase_start(state, catalogue, lang, "single", fits, size=size, colour=colour)
+    return await _purchase_start(state, catalogue, lang, quote_kind, quote_ids, size=size, colour=colour)
+
+
 _SERVICE_KIND_WORDS = {
-    "printing": re.compile(r"\b(print\w*)\b|ప్రింట్", re.I),
-    "tailoring": re.compile(r"\b(stitch\w*|tailor\w*|blouse|alteration|kutt\w*)\b|కుట్ట|టైలర్", re.I),
+    "printing": re.compile(r"\b(print\w*)\b|ప్రింట్", re.IGNORECASE),
+    "tailoring": re.compile(r"\b(stitch\w*|tailor\w*|blouse|alteration|kutt\w*)\b|కుట్ట|టైలర్", re.IGNORECASE),
 }
+
+
+def _service_kind_said(text: str) -> bool:
+    return any(rx.search(text or "") for rx in _SERVICE_KIND_WORDS.values())
 
 
 def _other_service_kind(text: str, kind: str | None) -> str | None:
@@ -717,7 +1426,13 @@ def _service_handover(state: DialogueState, lang: Language, resolved_by: str) ->
 
 
 async def _purchase_start(
-    state: DialogueState, catalogue: Catalogue, lang: Language, quote_kind: str, quote_ids: list[int]
+    state: DialogueState,
+    catalogue: Catalogue,
+    lang: Language,
+    quote_kind: str,
+    quote_ids: list[int],
+    size: str | None = None,
+    colour: str | None = None,
 ) -> DialogueOutput | None:
     """'teesukuntanu' / 'idi kavali' / 'I'll take it' about one product: summary + handover,
     after asking (once) for a missing size or colour. None when no product is in view."""
@@ -741,11 +1456,32 @@ async def _purchase_start(
     if p.archived or not p.available():
         return _out(t("no_longer_available", lang, name=_pname(p, lang)), "assistant", state, "details", "rule",
                     shown_product_ids=[p.id])
-    size, colour = _order_choice(p, state)
+    from app.whatsapp_replies import _sizes as fmt_sizes
+
+    said_size = normalize_size(size) if size else None
+    if colour and not p.available(None, colour):
+        # "teal M teesukuntanu" but there is no teal: say so plainly and ask the colour once.
+        state.selected, state.pending = p.id, Pending(kind="owner_offer", field="colour")
+        reply = render_details(p, "availability", lang, colour=colour)
+        options = ", ".join(dict.fromkeys(colour_name(v.colour_key, lang) for v in p.available()
+                                          if v.colour_key != "untagged"))
+        if options:
+            reply += " " + t("order_ask_colour", lang, name=_pname(p, lang), options=options)
+        return _out(reply, "assistant", state, "select", "rule", shown_product_ids=[p.id])
+    if said_size and not p.available(said_size, colour):
+        state.selected, state.pending = p.id, Pending(kind="owner_offer", field="size")
+        if colour:
+            state.selected_colour = colour
+        sizes_left = fmt_sizes([s for v in p.available(None, colour) for s, _ in v.sizes])
+        reply = t("availability_size_no", lang, name=_pname(p, lang), size=said_size, sizes=sizes_left)
+        reply += " " + t("ask_size", lang)
+        return _out(reply, "assistant", state, "select", "rule", shown_product_ids=[p.id])
+    if colour:
+        state.selected, state.selected_colour = p.id, colour
+    known_size, known_colour = _order_choice(p, state)
+    size, colour = said_size or known_size, colour or known_colour
     sizes = sorted({s for v in p.available(None, colour) for s, _ in v.sizes})
     colours = [v.colour_key for v in p.available(size, None)]
-    from app.whatsapp_replies import _sizes as fmt_sizes  # noqa: PLC0415 - shared formatting
-
     if size is None and len(sizes) > 1:
         state.selected, state.pending = p.id, Pending(kind="owner_offer", field="size")
         reply = t("order_ask_size", lang, name=_pname(p, lang), options=fmt_sizes(sizes))
@@ -756,7 +1492,7 @@ async def _purchase_start(
         options = ", ".join(colour_name(c, lang) for c in dict.fromkeys(named))
         reply = t("order_ask_colour", lang, name=_pname(p, lang), options=options)
         return _out(reply, "assistant", state, "select", "rule", shown_product_ids=[p.id])
-    return await _purchase_finish(state, catalogue, lang, p.id)
+    return await _purchase_finish(state, catalogue, lang, p.id, size=size, colour=colour)
 
 
 def _pname(p: ProductFacts, lang: Language) -> str:
@@ -812,34 +1548,6 @@ async def _purchase_finish(
     new.pending = None
     reply = t("order_summary", lang, item=", ".join(parts), price=amount)
     return _out(reply, "human", new, "owner_choice", "rule", handover=True, shown_product_ids=[p.id])
-
-
-# ---- browse -----------------------------------------------------------------------------
-
-
-async def _browse(more: bool, state: DialogueState, catalogue: Catalogue, lang: Language) -> DialogueOutput:
-    """'chupinchu' / 'em unnai' / 'inka em unnai': up to three in-stock items for the current
-    filters (all stock when there are none); 'more' skips what was already shown."""
-    f = state.filters
-    seen = set(state.last_results) | {pid for r in state.refs for pid in r.p} if more else set()
-    hits = [p for p in await catalogue.search(f, 3 + len(seen)) if p.id not in seen][:3]
-    if not hits:
-        state.pending = None
-        if more:
-            from app.whatsapp_replies import _filter_summary
-
-            return _out(t("browse_no_more", lang, summary=_filter_summary(f, lang)), "assistant", state, "search", "rule")
-        return _out(render_no_match(f, None, 0, lang), "assistant", state, "search", "rule")
-    ids = [p.id for p in hits]
-    state.last_results, state.last_no_match, state.pending = ids, False, None
-    if len(hits) == 1:
-        state.selected = ids[0]
-        state.selected_colour = f.colour or _single_colour(hits[0], f)
-    else:
-        state.selected, state.selected_colour = None, None
-    images = [img for p in hits if (img := _image(p, f, lang))][:MAX_IMAGES]
-    return _out(render_results(hits, f, lang, photos=bool(images)), "assistant", state, "search", "rule",
-                shown_product_ids=ids, images=images)
 
 
 _CHEAPER = re.compile(
@@ -973,6 +1681,10 @@ async def _comparison(text: str, state: DialogueState, catalogue: Catalogue, lan
     if len(found) != 2:
         return None
     a, b = found
+    return _compare_two(a, b, text, state, lang)
+
+
+def _compare_two(a: ProductFacts, b: ProductFacts, text: str, state: DialogueState, lang: Language) -> DialogueOutput:
     pa = price(a) if a.price is not None else t("price_owner", lang)
     pb = price(b) if b.price is not None else t("price_owner", lang)
     na, nb = _pname(a, lang), _pname(b, lang)
@@ -982,8 +1694,10 @@ async def _comparison(text: str, state: DialogueState, catalogue: Catalogue, lan
     else:
         line = t("compare_prices_same", lang, a=na, pa=pa, b=nb, pb=pb)
     if _FABRIC_ASK.search(text):
-        fa = a.fabric or t("fact_not_recorded", lang)
-        fb = b.fabric or t("fact_not_recorded", lang)
+        from app.whatsapp_replies import fabric_name
+
+        fa = fabric_name(a.fabric, lang) if a.fabric else t("fact_not_recorded", lang)
+        fb = fabric_name(b.fabric, lang) if b.fabric else t("fact_not_recorded", lang)
         line += " " + t("compare_fabric", lang, a=na, fa=fa, b=nb, fb=fb)
     state.last_results, state.selected, state.selected_colour, state.pending = [a.id, b.id], None, None, None
     return _out(line, "assistant", state, "details", "rule", shown_product_ids=[a.id, b.id])
@@ -1068,12 +1782,12 @@ async def _fallback(
 
 
 _POLICY_WORDS: dict[str, re.Pattern[str]] = {
-    "delivery": re.compile(r"\b(deliver\w*|courier|shipping|ship|parcel|home delivery)\b|డెలివరీ|పంపిస్తారా", re.I),
-    "returns": re.compile(r"\b(return\w*|exchange\w*|refund\w*|replace\w*)\b|రిటర్న్|మార్చ", re.I),
-    "payment": re.compile(r"\b(payment|pay|upi|gpay|phonepe|paytm|cash|card|cod)\b|పేమెంట్", re.I),
-    "hours": re.compile(r"\b(timings?|hours|open|close|closing|opening)\b|సమయ", re.I),
-    "location": re.compile(r"\b(address|location|where|ekkada|map)\b|అడ్రస్|ఎక్కడ", re.I),
-    "discount": re.compile(r"\b(discount|offer|less|kam|thaggistara|taggistara)\b|డిస్కౌంట్|తగ్గి", re.I),
+    "delivery": re.compile(r"\b(deliver\w*|courier|shipping|ship|parcel|home delivery)\b|డెలివరీ|పంపిస్తారా", re.IGNORECASE),
+    "returns": re.compile(r"\b(return\w*|exchange\w*|refund\w*|replace\w*)\b|రిటర్న్|మార్చ", re.IGNORECASE),
+    "payment": re.compile(r"\b(payment|pay|upi|gpay|phonepe|paytm|cash|card|cod)\b|పేమెంట్", re.IGNORECASE),
+    "hours": re.compile(r"\b(timings?|hours|open|close|closing|opening)\b|సమయ", re.IGNORECASE),
+    "location": re.compile(r"\b(address|location|where|ekkada|map)\b|అడ్రస్|ఎక్కడ", re.IGNORECASE),
+    "discount": re.compile(r"\b(discount|offer|less|kam|thaggistara|taggistara)\b|డిస్కౌంట్|తగ్గి", re.IGNORECASE),
 }
 
 
@@ -1171,6 +1885,9 @@ async def _dispatch(
                 if incoming.get(f) is not None and incoming[f] == getattr(previous, f):
                     incoming[f] = None
             previous = None
+        if incoming.get("design") and not _design_said(incoming["design"], inp.text):
+            incoming["design"] = None  # never invent a design the customer did not give
+        incoming.pop("notes", None)
         merged = (previous or ServiceFields()).model_dump()
         merged.update({k: v for k, v in incoming.items() if v is not None})
         service = ServiceFields.model_validate(merged)
@@ -1187,8 +1904,10 @@ async def _dispatch(
         return _out(reply, "assistant", state, name, resolved_by)
     if name == "policy":
         selected = await _named_product(inp.text, state, catalogue) if action.policy_topic == "discount" else None
-        if selected is None and state.selected is not None:
-            selected = (await _facts(catalogue, [state.selected])).get(state.selected)
+        current = state.selected if state.selected is not None else (
+            state.last_results[0] if len(state.last_results) == 1 else None)
+        if selected is None and current is not None:
+            selected = (await _facts(catalogue, [current])).get(current)
         topics = _policy_topics(inp.text, action.policy_topic)
         if len(topics) > 1:
             return _multi_policy(topics, state, lang, resolved_by)
@@ -1202,6 +1921,16 @@ async def _dispatch(
         return _out(render_policy(action.policy_topic, selected, lang), "assistant", state, name, resolved_by,
                     shown_product_ids=shown)
     return _out(t("clarify_unclear", lang), "assistant", unchanged, "clarify", resolved_by)
+
+
+def _design_said(design: str, text: str) -> bool:
+    """A model-filled design is kept only when the customer's words contain it (or, for Telugu
+    script, when the message names a design at all)."""
+    words = {w for w in norm(design).split() if len(w) >= 3}
+    said = set(norm(text).split())
+    if words & said:
+        return True
+    return bool(_TELUGU.search(text or "")) and bool(_DESIGN.search(text or ""))
 
 
 def _category_label(category: str, lang: Language) -> str:
@@ -1280,32 +2009,28 @@ async def _search(
 
     previous = state.filters
     state.filters = filters
-    hits = await catalogue.search(filters, 3)
+    if filters.category and state.excluded:
+        # Asking for a refused type again ("ok, show shirts") lifts the refusal.
+        state.excluded = [c for c in state.excluded if c != (canonical_category(filters.category) or filters.category)]
+    hits = await catalogue.search(filters, 3 + (6 if state.excluded else 0))
+    hits = [p for p in hits if not _excluded(p, state)][:3]
     if hits:
-        ids = [p.id for p in hits]
-        state.last_results = ids
-        state.last_no_match = False
-        state.pending = None
-        if len(hits) == 1:
-            state.selected = ids[0]
-            state.selected_colour = filters.colour or _single_colour(hits[0], filters)
-        else:
-            state.selected = None
-            state.selected_colour = None
-        images = [img for p in hits if (img := _image(p, filters, lang))][:MAX_IMAGES]
-        reply = _with_forward_note(render_results(hits, filters, lang, photos=bool(images),
-                                                  known=_said_filters(filters, inp)), inp, lang)
-        return _out(reply, "assistant", state, action.action, resolved_by, shown_product_ids=ids, images=images)
+        out = _show(hits, filters, state, lang, action.action, resolved_by, known=_said_filters(filters, inp))
+        out.reply = _with_forward_note(out.reply or "", inp, lang)
+        return out
 
     plain = await _plain_availability(action, patch, inp, original, catalogue, lang, resolved_by)
     if plain is not None:
         return plain
     changed = {f for f in FILTER_FIELDS if getattr(patch, f).op != "keep"}
     if changed == {"budget"} and patch.budget.op == "set" and _CHEAPER.search(inp.text or "") and original.last_results:
-        # "cheaper?" when nothing cheaper exists: say so; keep the previous request as it was.
-        kind = _category_label(previous.category, lang) if previous.category else t("item_noun", lang)
-        return _out(t("cheapest_already", lang, kind=kind), "assistant", original.model_copy(deep=True), "search",
-                    resolved_by)
+        # "cheaper?" when nothing cheaper exists: say so, naming the product itself (never a noun
+        # left over from an earlier search); keep the previous request as it was.
+        shown = [p for p in await _options(catalogue, list(original.last_results)) if p.price is not None]
+        if shown:
+            cheapest = min(shown, key=lambda x: x.price)
+            return _out(t("cheapest_already", lang, name=_pname(cheapest, lang), price=price(cheapest)), "assistant",
+                        original.model_copy(deep=True), "search", resolved_by, shown_product_ids=[cheapest.id])
     blocking = await diagnose_no_match(catalogue, filters)
     incomplete = await catalogue.incomplete_matches(filters)
     # The incomplete-record note is given once per unresolved search; a follow-up on the same
@@ -1509,10 +2234,17 @@ async def _details(
         state.selected = p.id
         state.selected_colour = _single_colour(p, Filters()) or keep_colour
         if topic == "photo":
-            img = _image(p, Filters(), lang, prefer_colour=state.selected_colour)
-            if img:
-                images = [img]
-        state.pending = Pending(kind="owner_offer") if topic in _MISSING_TOPIC and _MISSING_TOPIC[topic](p) else None
+            if p.id in _photos_sent(state):
+                reply = _with_forward_note(t("photo_already_sent", lang, name=_pname(p, lang)), inp, lang)
+            else:
+                img = _image(p, Filters(), lang, prefer_colour=state.selected_colour)
+                if img:
+                    images = [img]
+        if topic in _MISSING_TOPIC and _MISSING_TOPIC[topic](p):
+            state.pending = Pending(kind="owner_offer")
+        else:
+            photo_ids = [p.id] if has_photo(p) and p.id not in _photos_sent(state) else []
+            state.pending = _question_pending(reply, lang, [p.id], photo_ids)
     else:
         if state.selected == p.id:
             state.selected = None

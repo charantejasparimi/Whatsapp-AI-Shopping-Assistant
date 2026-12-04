@@ -303,9 +303,11 @@ def test_service_confirms_known_asks_one_and_never_quotes():
 
 
 def test_policy():
+    # Bargaining names the product itself and its listed price; the owner confirms a discount.
     assert render_policy("discount", HOODIE, "en") == (
-        "The listed price is ₹799; I can't confirm a discount. Would you like the owner to check?"
+        f"{HOODIE.title_en} is ₹799. The owner confirms any discount — shall I ask them?"
     )
+    assert "Discount owner confirm chestaru, adagamantara?" in render_policy("discount", HOODIE, "tenglish")
     assert "₹" not in render_policy("discount", NO_PRICE, "en")
     assert "delivery" in render_policy("delivery", None, "en")
     assert "owner" in render_policy("returns", HOODIE, "en").lower()

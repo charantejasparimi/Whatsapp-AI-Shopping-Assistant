@@ -17,6 +17,7 @@ from app.config import get_settings
 from app.whatsapp_types import Language
 
 ShopTopic = Literal["location", "hours", "phone"]
+AskTopic = Literal["location", "hours", "phone", "sunday"]
 LANGUAGES: tuple[str, ...] = ("en", "te", "tenglish")
 
 NOTES: dict[str, dict[Language, str]] = {
@@ -26,6 +27,23 @@ NOTES: dict[str, dict[Language, str]] = {
         "en": "I've told {owner}; they'll reply here soon.",
         "te": "{owner}కి తెలియజేశాను; వారు త్వరలో ఇక్కడే సమాధానం ఇస్తారు.",
         "tenglish": "{owner} ki cheppanu; vaaru tondaralo ikkade reply istaru.",
+    },
+    # At most one per 10 minutes after the waiting note, while the owner has not replied.
+    "owner_ack": {
+        "en": "I've told the owner; they'll reply. To shop with me, send 'menu'.",
+        "te": "ఓనర్‌కి చెప్పాను; వారు రిప్లై ఇస్తారు. షాపింగ్ కోసం 'menu' అని పంపండి.",
+        "tenglish": "Owner ki cheppanu; vaaru reply istaru. Shopping kosam 'menu' ani pampandi.",
+    },
+    # The customer asked for the assistant back before the owner replied.
+    "assistant_back": {
+        "en": "Okay, I'm back to help you shop. What are you looking for?",
+        "te": "సరే, షాపింగ్‌కి నేను మళ్లీ సహాయం చేస్తాను. మీకు ఏమి కావాలి?",
+        "tenglish": "Sare, shopping ki nenu malli help chestanu. Meeku emi kavali?",
+    },
+    "sunday": {
+        "en": "Sunday timings will be confirmed by the owner.",
+        "te": "ఆదివారం సమయాలు ఓనర్‌ నిర్ధారిస్తారు.",
+        "tenglish": "Sunday timings owner confirm chestaru.",
     },
     "hours": {
         "en": "We're open {hours}.",
@@ -155,3 +173,86 @@ def with_owner_phone(reply: str, customer_text: str | None, lang: Language | Non
         return reply
     phone = shop_info_reply("phone", _lang(lang))
     return f"{reply}\n{phone}" if phone else reply
+
+
+# --- several shop questions in one message ---------------------------------------------------
+
+_TOPIC_PATTERNS: dict[str, re.Pattern[str]] = {
+    "location": re.compile(
+        r"(?:\b(?:a+d+r+e+s+e?|adres+u?|address+u?|location|locaton|lokation|loc|ekkada|ekada|yekkada|"
+        r"ekkadund\w*|map|maps|route|directions?)\b"
+        r"|\bwhere\s+(?:is|are|r)\s+(?:the\s+|your\s+|ur\s+)?(?:shop|store|you|u)\b"
+        r"|అడ్రస్|అడ్రెస్|ఎక్కడ|లొకేషన్|లోకేషన్|చిరునామా|మ్యాప్)",
+        re.IGNORECASE,
+    ),
+    "hours": re.compile(
+        r"(?:\b(?:timings?|timing[su]|timeings?|hours|opening|closing|open|close|closed)\b"
+        r"|\btime\s*(?:enti|entha|emiti|yenti|ki|ento|\?)|\bwhat\s+time\b|\beppudu\s+(?:open|close)"
+        r"|టైమింగ్స్|టైమింగ్|టైం|టైమ్|సమయం|సమయాలు)",
+        re.IGNORECASE,
+    ),
+    "phone": re.compile(
+        r"(?:\b(?:number|numbr|nambar|nambaru|numbar|numberu|phone|fone|phon|mobile|contact|call)\b"
+        r"|నంబర్|నెంబర్|నంబరు|నెంబరు|ఫోన్|మొబైల్)",
+        re.IGNORECASE,
+    ),
+    "sunday": re.compile(
+        r"(?:\b(?:sunday|sundays|sunday's|sun\s*day|holiday|holidays|selavu|aadivaram|adivaram|"
+        r"aadhivaram|adhivaram)\b|ఆదివారం|సెలవు)",
+        re.IGNORECASE,
+    ),
+}
+_TOPIC_ORDER: tuple[AskTopic, ...] = ("location", "hours", "phone", "sunday")
+
+
+def shop_topics(text: str | None) -> list[AskTopic]:
+    """Every shop question the text asks, in reply order: 'adress, timings and fone nambar?'
+    -> ['location', 'hours', 'phone']. en / te / tenglish, common typos included."""
+    t = text or ""
+    return [topic for topic in _TOPIC_ORDER if _TOPIC_PATTERNS[topic].search(t)]
+
+
+def shop_info_multi(text: str | None, lang: Language | str | None) -> str | None:
+    """One reply answering every shop question in the text (address/location, hours, phone,
+    Sunday/holiday), from configured settings only. Sunday or a holiday gets the hours (when
+    configured) plus "Sunday timings owner confirm chestaru". None when nothing is asked, or
+    nothing asked is configured."""
+    topics = shop_topics(text)
+    if not topics:
+        return None
+    language = _lang(lang)
+    if "sunday" in topics and "hours" not in topics:
+        topics.insert(topics.index("sunday"), "hours")
+    parts: list[str] = []
+    for topic in topics:
+        if topic == "sunday":
+            parts.append(note("sunday", language))
+            continue
+        reply = shop_info_reply(topic, language)
+        if reply:
+            parts.append(reply)
+    return "\n".join(parts) or None
+
+
+_ASSISTANT_ASK = re.compile(
+    r"(?:\b(?:assistant|asistant|assistent|asistent|bot|menu|menuu|shopping|shoping)\b"
+    r"|అసిస్టెంట్|అసిస్టెంటు|బాట్|మెనూ|మెను|షాపింగ్)",
+    re.IGNORECASE,
+)
+
+
+def wants_assistant(text: str | None) -> bool:
+    """'menu', 'assistant kavali', 'bot', 'shopping', 'అసిస్టెంట్': hand the chat back."""
+    return bool(_ASSISTANT_ASK.search(text or ""))
+
+
+_SMALL_TALK = re.compile(
+    r"^(?:ok+|okay|okk+|k+|sare|sari|hmm+|thanks?|thank\s*you|thanku|tq|ty|thx|👍|🙏|"
+    r"సరే|ధన్యవాదాలు|థాంక్స్)[\s.!🙏👍]*$",
+    re.IGNORECASE,
+)
+
+
+def is_small_talk(text: str | None) -> bool:
+    """'ok', 'thanks', '👍': not a new request, so no acknowledgement is owed."""
+    return bool(_SMALL_TALK.match((text or "").strip()))

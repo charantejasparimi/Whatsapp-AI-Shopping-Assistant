@@ -312,3 +312,88 @@ def test_sql_search_drops_placeholders(monkeypatch):
 
 def test_placeholders_still_listed_for_owner_readiness():
     assert "title" in missing_fields(facts_from_fixture(PLACEHOLDERS[0]))
+
+
+# --- round 2: typo-tolerant categories, needs, no cross-category fallback ----------------------
+
+
+@pytest.mark.parametrize(
+    ("raw", "canon"),
+    [
+        *[(w, "shirt") for w in ("shrt", "sirt", "shrit", "shirtu", "చొక్కా", "షర్ట్", "షర్టు", "SHRT")],
+        *[(w, "t-shirt") for w in ("tshrt", "t shrt")],
+        *[(w, "hoodie") for w in ("hudi", "hoody", "hudie", "హుడీ")],
+        *[(w, "jeans") for w in ("jens", "jeens", "pant", "pants", "pyant", "ప్యాంట్", "ఫ్యాంట్", "జీన్స్")],
+        *[(w, "raincoat") for w in ("రెయిన్ కోట్", "రైన్ కోట్")],
+        *[(w, "sweater") for w in ("sweter", "swetar", "sweatr")],
+        *[(w, "kurta") for w in ("కుర్తా", "kurti", "kurtis")],
+        *[(w, "saree") for w in ("saree", "sari", "చీర", "చీరలు", "sareee")],
+        *[(w, "chudidar") for w in ("chudidar", "చుడిదార్", "churidar")],
+        *[(w, "blouse") for w in ("blouse", "బ్లౌజ్")],
+        ("uniform", "uniform"),
+        ("hoodiee", "hoodie"),  # 7 letters: distance 1 of "hoodie"
+    ],
+)
+def test_category_typos_and_transliterations(raw, canon):
+    assert canonical_category(raw) == canon
+
+
+@pytest.mark.parametrize(
+    "word",
+    ["unda", "undi", "kavali", "kaavali", "enti", "short", "shorts", "skirt", "sweet", "sheet", "red",
+     "black", "white", "medium", "large", "cotton", "sare", "a shirt", "chudi", "want", "paint", "hood"],
+)
+def test_no_fuzzy_category_for_everyday_words(word):
+    assert canonical_category(word) is None
+
+
+def test_fuzzy_category_never_for_multi_word_or_ambiguous():
+    assert canonical_category("t shirt") == "t-shirt"  # exact alias
+    assert canonical_category("x shirt") is None  # no fuzzing across words
+    assert canonical_category("shrt2") is None
+
+
+def test_categories_for_need():
+    from app.whatsapp_catalogue import NEED_ALIASES, categories_for_need
+
+    warm = {"sweater", "hoodie"}
+    assert set(NEED_ALIASES) >= {"chali", "చలి", "winter", "cold"}
+    assert categories_for_need("chali ga undi") == warm
+    assert categories_for_need("చలి ఎక్కువ ఉంది") == warm
+    assert categories_for_need("Winter kosam emaina") == warm
+    assert categories_for_need("it's cold") == warm
+    assert categories_for_need("colder shirt") == set()
+    assert categories_for_need("") == set() and categories_for_need(None) == set()
+
+
+def test_typo_category_searches_the_right_items(cat):
+    assert ids(run(cat.search(Filters(category="shrt")))) == [2]
+    assert ids(run(cat.search(Filters(category="hudi")))) == ids(run(cat.search(Filters(category="hoodie"))))
+    assert ids(run(cat.search(Filters(category="sweter")))) == [5]
+    assert ids(run(cat.search(Filters(category="tshrt")))) == [7]
+
+
+@pytest.mark.parametrize("category", ["kurti", "saree", "chudidar", "blouse", "uniform", "lehenga", "సారీ"])
+def test_named_category_without_stock_never_falls_back(cat, category):
+    assert run(cat.search(Filters(category=category), limit=10)) == []
+    assert run(cat.search(Filters(category=category, size="M"), limit=10)) == []
+
+
+@pytest.mark.parametrize("category", ["kurti", "saree", "lehenga"])
+def test_sql_named_category_without_stock_never_falls_back(monkeypatch, category):
+    from app.whatsapp_catalogue import SqlCatalogue
+
+    rows = [facts_from_fixture(r) for r in INVENTORY]  # coarse candidates: shirts, hoodies, ...
+
+    async def fake_facts(self, query):
+        return rows
+
+    monkeypatch.setattr(SqlCatalogue, "_facts", fake_facts)
+    assert run(SqlCatalogue(None).search(Filters(category=category), limit=10)) == []
+    sql = compiled(Filters(category=category))
+    assert category.rstrip("s").lower()[:4] in sql.lower()  # the named category is in the WHERE
+
+
+def test_sql_typo_category_uses_canonical_terms():
+    sql = compiled(Filters(category="shrt")).lower()
+    assert "%shirt%" in sql and "%chokka%" in sql

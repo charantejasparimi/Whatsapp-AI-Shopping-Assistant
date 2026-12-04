@@ -363,6 +363,60 @@ def waiting_note(context: dict | None) -> tuple[str, dict]:
     return notes.owner_waiting_note(lang), {"language": lang, "human_note_sent": True}
 
 
+ACK_EVERY = timedelta(minutes=10)
+
+
+def bot_handover_open(context: dict | None, messages: list[dict]) -> bool:
+    """The bot handed the chat over and the owner has not replied yet. An owner takeover clears
+    the context, and an owner message after the last bot message also closes it."""
+    ctx = context if isinstance(context, dict) else {}
+    if not isinstance(ctx.get("human_note_sent"), bool):
+        return False
+    last_out = max((i for i, m in enumerate(messages) if m.get("direction") == "out"), default=-1)
+    return not any(m.get("direction") == "owner" for m in messages[last_out + 1 :])
+
+
+def _ack_time(raw) -> datetime | None:
+    if not isinstance(raw, str):
+        return None
+    try:
+        at = datetime.fromisoformat(raw)
+    except ValueError:
+        return None
+    return at if at.tzinfo else at.replace(tzinfo=UTC)
+
+
+def human_turn(
+    text: str | None, context: dict | None, messages: list[dict], now: datetime | None = None
+) -> tuple[str | None, dict, Stage]:
+    """One customer message while the chat waits for the owner after a bot handover.
+    Returns (reply or None for silence, context to store, stage). In order:
+    - the owner replied (or took over himself): silence, nothing changes;
+    - "menu" / "assistant" / "bot" / "shopping": back to the assistant, language kept;
+    - shop questions (address, hours, phone, Sunday): the configured facts, all parts;
+    - the first message: the one waiting note;
+    - a later request: at most one short acknowledgement per 10 minutes ("ok"/"thanks" get none)."""
+    ctx = dict(context) if isinstance(context, dict) else {}
+    if not bot_handover_open(ctx, messages):
+        return None, ctx, "human"
+    now = now or datetime.now(UTC)
+    lang = chat_language(ctx.get("language"), None)
+    if notes.wants_assistant(text):
+        return notes.note("assistant_back", lang), DialogueState(language=lang).model_dump(mode="json"), "assistant"
+    info = notes.shop_info_multi(text, lang)
+    if info:
+        return info, ctx, "human"
+    if ctx.get("human_note_sent") is False:
+        reply, new = waiting_note(ctx)
+        return reply, new, "human"
+    if notes.is_small_talk(text):
+        return None, ctx, "human"
+    last = _ack_time(ctx.get("ack_at"))
+    if last is not None and now - last < ACK_EVERY:
+        return None, ctx, "human"
+    return notes.note("owner_ack", lang), {**ctx, "language": lang, "ack_at": now.isoformat()}, "human"
+
+
 def presigned_images(out: DialogueOutput) -> list[dict]:
     """Up to 3 photos; a photo whose URL cannot be signed is dropped, the text still goes."""
     from app.uploads import presign_get
@@ -479,11 +533,15 @@ async def event(body: Event, db: Db):
         session.context = {}
     session.last_customer_at = now
     if session.state == "human":
-        if not waiting_note_due(session.state, session.context, session.messages):
+        # Waiting for the owner: shop facts, a way back to the assistant, and at most a short
+        # acknowledgement now and then. Nothing at all once the owner has replied.
+        reply, context, stage = human_turn(body.text, session.context, session.messages, now)
+        session.context = context
+        session.state = stage
+        if not reply:
             await db.commit()
             return {}
-        # One short note so the customer knows the shop saw the message, then silence.
-        reply, session.context = waiting_note(session.context)
+        reply = reply[:4000]
         token = uuid4().hex
         append_message(
             session,
@@ -765,23 +823,23 @@ async def simulate(body: SimulateIn, response: Response):
     state = load_state(body.state)  # a forged state is merely bounded
     messages = list(body.messages)
     if stage == "human":
-        # The owner is handling the chat (the simulator has no owner messages): one waiting
-        # note after the handover, then silence.
+        # Waiting for the owner (the simulator has no owner messages): same rules as live.
         raw = body.state if isinstance(body.state, dict) else {}
         kept: dict = {}
         if raw.get("language") in LANGUAGES:
             kept["language"] = raw["language"]
         if isinstance(raw.get("human_note_sent"), bool):
             kept["human_note_sent"] = raw["human_note_sent"]
+        if _ack_time(raw.get("ack_at")) is not None:
+            kept["ack_at"] = raw["ack_at"]
         messages.append(incoming)
-        dumped = [m.model_dump() for m in messages]
-        if waiting_note_due("human", kept, dumped):
-            reply, kept = waiting_note(kept)
+        reply, kept, next_stage = human_turn(body.text, kept, [m.model_dump() for m in messages])
+        if reply:
             messages.append(
-                SimMessage(id=sim_id(), direction="out", text=reply, created_at=datetime.now(UTC).isoformat())
+                SimMessage(id=sim_id(), direction="out", text=reply[:4000], created_at=datetime.now(UTC).isoformat())
             )
         return {
-            "stage": "human",
+            "stage": next_stage,
             "state": kept,
             "messages": [m.model_dump() for m in messages[-10:]],
             "action": "owner_choice",

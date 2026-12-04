@@ -140,7 +140,7 @@ def test_english_onboarding_example():
     assert "Cotton" in out.reply and out.shown_product_ids == [1]
 
     out = chat.say("Can you do 600?")
-    assert out.reply == t("discount_unknown", "en", price="₹799")
+    assert out.reply == t("bargain", "en", name="Adidas Cotton Hoodie", price="₹799")
     assert "600" not in out.reply and chat.state.pending.kind == "owner_offer"
 
 
@@ -168,11 +168,11 @@ def test_telugu_greeting_with_enquiry_is_preserved_and_answered_after_1():
     out = chat.say("నమస్కారం, నాకు బ్లూ హూడీ XL కావాలి")
     assert out.stage == "language" and chat.state.pending_enquiry == "నమస్కారం, నాకు బ్లూ హూడీ XL కావాలి"
 
+    # Round 2 fix 6: the first enquiry is answered as soon as the language is chosen (no menu),
+    # after one line saying how to reach the owner.
     out = chat.say("తెలుగు")
-    assert out.stage == "choice" and out.reply == t("choice", "te") and chat.state.pending_enquiry
-
-    out = chat.say("1")
     assert out.stage == "assistant" and out.shown_product_ids == [1]
+    assert out.reply.startswith(t("owner_hint", "te") + "\n")
     assert TELUGU.search(out.reply) and chat.state.pending_enquiry is None
     assert chat.script.requests[0].message == "నమస్కారం, నాకు బ్లూ హూడీ XL కావాలి"
 
@@ -202,7 +202,9 @@ def test_language_reasks_twice_then_defaults():
         out = chat.say(text)
         assert out.stage == "language" and out.reply == t("language_again", "en")
     out = chat.say("zxcv")
-    assert out.stage == "choice" and chat.state.language == "en"
+    # The unclear texts were kept as the enquiry and are answered at once (round 2 fix 6).
+    assert out.stage == "assistant" and chat.state.language == "en"
+    assert out.reply.startswith(t("owner_hint", "en")) and chat.state.pending_enquiry is None
 
 
 def test_owner_at_language_stage_hands_over():
@@ -425,7 +427,7 @@ def test_discount_states_listed_price_only():
     chat = assistant(last_results=[2], selected=2)
     chat.script = Script(TurnAction(action="policy", policy_topic="discount"))
     out = chat.say("discount ivvandi 150 ki")
-    assert out.reply == t("discount_unknown", "en", price="₹200") and "150" not in out.reply
+    assert out.reply == t("bargain", "en", name="Classic Formal Shirt", price="₹200") and "150" not in out.reply
     assert out.shown_product_ids == [2]
 
 
@@ -445,8 +447,9 @@ def test_printing_has_no_price_or_date_promise():
     out = chat.say("Need printing for 20 wedding T shirts by Sunday, cost?")
     assert "₹" not in out.reply and t("service_owner_confirms", "en") in out.reply
     assert out.shown_product_ids == []
-    out = chat.say("wedding logo design")
-    assert chat.state.service == ServiceFields(kind="printing", quantity=20, date="Sunday", design="wedding logo")
+    out = chat.say("wedding logo design")  # an open service enquiry records it without the model
+    assert chat.state.service == ServiceFields(kind="printing", quantity=20, date="Sunday",
+                                               design="wedding logo design")
     assert "₹" not in out.reply
 
 
@@ -576,7 +579,9 @@ def test_cheaper_keeps_filters_and_lowers_budget_without_the_model():
     out = asyncio.run(handle_turn(DialogueInput("cheaper?", "assistant", state), cat, no_model))
     # Nothing is cheaper than the only shirt: say so plainly, keep the request (item F).
     assert out.state.filters == Filters(category="shirt") and out.shown_product_ids == []
-    assert out.resolved_by == "rule" and out.reply == t("cheapest_already", "en", kind="shirt")
+    assert out.resolved_by == "rule"
+    assert out.reply == t("cheapest_already", "en", name="Classic Formal Shirt", price="₹200")
+    assert "lowest-priced shirt" not in out.reply
 
     state = DialogueState(language="en", filters=Filters(audience="Unisex"), last_results=[3])
     out = asyncio.run(handle_turn(DialogueInput("cheaper?", "assistant", state), cat, no_model))
@@ -704,7 +709,11 @@ def test_telugu_script_at_language_stage_means_telugu(text):
     """Fix 7a."""
     chat = Chat(stage="language", state=DialogueState(pending=Pending(kind="language")))
     out = chat.say(text)
-    assert out.stage == "choice" and chat.state.language == "te" and chat.script.requests == []
+    assert chat.state.language == "te"
+    if text == "నాకు షర్ట్ కావాలి":  # an enquiry: answered at once (round 2 fix 6)
+        assert out.stage == "assistant" and out.reply.startswith(t("owner_hint", "te"))
+    else:
+        assert out.stage == "choice" and chat.script.requests == []
 
 
 def test_model_language_without_a_language_word_is_not_a_choice():
@@ -747,18 +756,16 @@ def test_first_enquiry_survives_language_and_choice(monkeypatch):
     """Fix 7e: the shopping message sent before onboarding is answered afterwards."""
     chat = Chat(script=Script(search(category="shirt", size="M", budget=300)))
     chat.say("bro shirt unda M size lo, 300 lopu")
-    chat.say("tenglish")
-    assert chat.stage == "choice" and chat.state.pending_enquiry
-    out = chat.say("1")
-    assert out.stage == "assistant" and out.shown_product_ids == [2]
+    out = chat.say("tenglish")
+    assert out.stage == "assistant" and out.shown_product_ids == [2] and chat.state.pending_enquiry is None
+    assert out.reply.startswith("Owner tho maatladali ante 'owner' ani pampandi.\n")
     assert chat.script.requests[-1].message == "bro shirt unda M size lo, 300 lopu"
 
 
 def test_first_enquiry_survives_when_choice_is_skipped_with_vague_text():
     chat = Chat(script=Script(TurnAction(action="details"), search(category="shirt", size="M")))
     chat.say("shirt M size kavali")
-    chat.say("telugu")
-    out = chat.say("haa cheppandi")  # the model calls it a detail question: run the saved enquiry
+    out = chat.say("telugu")  # the saved enquiry runs as soon as the language is known
     assert out.stage == "assistant" and out.shown_product_ids == [2]
     assert chat.script.requests[-1].message == "shirt M size kavali"
 
@@ -897,7 +904,7 @@ def test_named_product_beats_stale_selection():
     chat = assistant(last_results=[1, 2], selected=1)
     chat.script = Script(TurnAction(action="policy", policy_topic="discount"))
     out = chat.say("any discount on the formal shirt?")
-    assert out.reply == t("discount_unknown", "en", price="₹200") and out.shown_product_ids == [2]
+    assert out.reply == t("bargain", "en", name="Classic Formal Shirt", price="₹200") and out.shown_product_ids == [2]
 
 
 def test_named_product_found_in_catalogue_when_not_shown():
@@ -977,7 +984,8 @@ def test_cheaper_than_when_nothing_cheaper():
     chat = assistant(filters=Filters(category="shirt"), last_results=[2], selected=2)
     chat.script = Script(refine(budget=199))
     out = chat.say("Anything cheaper than ₹200 in a longer sentence, please friend?")
-    assert out.reply == "That's the lowest-priced shirt we have right now." and out.shown_product_ids == []
+    assert out.reply == "Classic Formal Shirt (₹200) is already the lowest price we have right now."
+    assert out.shown_product_ids == [2]
     assert chat.state.filters.budget is None
 
 

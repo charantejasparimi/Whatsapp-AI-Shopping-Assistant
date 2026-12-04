@@ -370,7 +370,7 @@ def test_simulator_language_choice_search_and_quote_by_sim_id(sim):
     assert len(quoted["messages"]) == 10
 
 
-def test_simulator_handover_one_note_then_silence(sim, monkeypatch):
+def test_simulator_handover_note_ack_then_silence_and_menu(sim, monkeypatch):
     from app import whatsapp_notes
 
     monkeypatch.setattr(
@@ -388,9 +388,16 @@ def test_simulator_handover_one_note_then_silence(sim, monkeypatch):
     assert noted["messages"][-2]["text"] == "hello?"
     assert noted["messages"][-1]["direction"] == "out" and "ఓనర్‌కి" in noted["messages"][-1]["text"]
     assert noted["state"] == {"language": "te", "human_note_sent": True}
-    silent = turn(sim, "anyone?", noted)
-    assert silent["messages"][-1]["direction"] == "in" and silent["messages"][-1]["text"] == "anyone?"
-    assert silent["state"] == {"language": "te", "human_note_sent": True}
+    acked = turn(sim, "anyone?", noted)  # one short acknowledgement per 10 minutes
+    assert acked["messages"][-1]["direction"] == "out" and "'menu'" in acked["messages"][-1]["text"]
+    assert acked["state"]["human_note_sent"] is True and acked["state"]["ack_at"]
+    silent = turn(sim, "still there?", acked)
+    assert silent["messages"][-1]["direction"] == "in" and silent["messages"][-1]["text"] == "still there?"
+    assert silent["state"] == acked["state"] and silent["stage"] == "human"
+    assert len(sim.seen) == calls  # the dialogue never ran
+    back = turn(sim, "menu", silent)
+    assert back["stage"] == "assistant" and back["state"]["language"] == "te" and back["state"]["v"] == 2
+    assert back["messages"][-1]["direction"] == "out" and len(sim.seen) == calls
     # An old client that sends {} for the human stage stays silent (no handover flag).
     legacy = turn(sim, "hi", {"stage": "human", "state": {}, "messages": []})
     assert legacy["messages"][-1]["direction"] == "in" and legacy["state"] == {}
@@ -422,3 +429,21 @@ def test_simulator_without_synthetic_inventory_is_404(sim, monkeypatch, tmp_path
         json={"text": "hoodie", "catalogue": "synthetic", **prev},
     )
     assert r.status_code == 404 and r.json()["detail"] == "synthetic_catalogue_unavailable"
+
+
+def test_simulator_human_stage_answers_every_shop_question(sim, monkeypatch):
+    from app import whatsapp_notes
+
+    monkeypatch.setattr(
+        whatsapp_notes,
+        "get_settings",
+        lambda: SimpleNamespace(
+            shop_name="", shop_hours="10am to 9pm", shop_phone="9876543210", shop_address="Main Road", shop_maps_url=""
+        ),
+    )
+    prev = {"stage": "human", "state": {"language": "tenglish", "human_note_sent": True}, "messages": []}
+    out = turn(sim, "adress ekkada, timings and fone nambar?", prev)
+    text = out["messages"][-1]["text"]
+    assert out["stage"] == "human" and out["messages"][-1]["direction"] == "out"
+    assert "Main Road" in text and "10am to 9pm" in text and "9876543210" in text
+    assert out["state"] == prev["state"]  # facts do not use up the acknowledgement

@@ -3,6 +3,7 @@ Fake database session, faked dialogue: no WhatsApp, no Groq, no Postgres."""
 
 import asyncio
 import time
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -10,7 +11,13 @@ import pytest
 from app import whatsapp_agent as agent
 from app import whatsapp_notes as notes
 from app.models import WhatsAppAgentSettings, WhatsAppConversation, WhatsAppTestContact
-from app.whatsapp_agent import Event, handover_context, waiting_note_due
+from app.whatsapp_agent import (
+    Event,
+    bot_handover_open,
+    handover_context,
+    human_turn,
+    waiting_note_due,
+)
 from app.whatsapp_types import DialogueOutput, DialogueState, load_state
 
 PHONE = "+12025550190"
@@ -207,7 +214,7 @@ def fake_turn(monkeypatch):
     return calls
 
 
-def test_live_handover_then_one_note_then_silence(fake_turn, configured):
+def test_live_handover_then_note_then_ack_then_silence(fake_turn, configured):
     configured(shop_hours="10am to 9pm")
     db = FakeDb(context=DialogueState(language="tenglish").model_dump(mode="json"))
     first = send(db, "owner tho matladali")
@@ -220,7 +227,10 @@ def test_live_handover_then_one_note_then_silence(fake_turn, configured):
     assert stored["direction"] == "out" and stored["delivery"] == "pending"
     assert stored["revision"] == db.session.revision  # permit() will allow it
     assert db.session.context == {"language": "tenglish", "human_note_sent": True}
-    assert send(db, "anyone there?") == {}
+    ack = send(db, "anyone there?")  # one short acknowledgement ...
+    assert ack["reply"] == "Owner ki cheppanu; vaaru reply istaru. Shopping kosam 'menu' ani pampandi."
+    assert db.session.context["ack_at"]
+    assert send(db, "please reply") == {}  # ... per 10 minutes, then silence
     assert len(fake_turn) == 1  # the dialogue never runs in the human stage
 
 
@@ -246,3 +256,133 @@ def test_live_handover_adds_phone_when_customer_asks_for_number(fake_turn, confi
     db = FakeDb(context=DialogueState(language="en").model_dump(mode="json"))
     out = send(db, "owner number please")
     assert out["reply"].endswith("You can call the shop on 9876543210.")
+
+
+# --- round 2: multi-part shop info, way back to the assistant, rate-limited acks ---------------
+
+FULL = {
+    "shop_address": "Main Road, Guntur",
+    "shop_phone": "9876543210",
+    "shop_hours": "10am to 9pm",
+    "shop_maps_url": "",
+}
+
+
+@pytest.mark.parametrize(
+    ("text", "topics"),
+    [
+        ("adress, timings and fone nambar?", ["location", "hours", "phone"]),
+        ("shop ekkada?", ["location"]),
+        ("time enti", ["hours"]),
+        ("aadivaram open aa?", ["hours", "sunday"]),
+        ("ఆదివారం ఉంటుందా", ["sunday"]),
+        ("అడ్రస్ ఎక్కడ, టైమింగ్స్?", ["location", "hours"]),
+        ("ఫోన్ నంబర్", ["phone"]),
+        ("Sunday holiday aa?", ["sunday"]),
+        ("where is the shop and what time do you open", ["location", "hours"]),
+        ("blue hoodie kavali", []),
+        ("hello", []),
+    ],
+)
+def test_shop_topics(text, topics):
+    assert notes.shop_topics(text) == topics
+
+
+def test_shop_info_multi_all_parts_in_each_language(configured):
+    assert notes.shop_info_multi("adress and timings?", "en") is None  # nothing configured
+    configured(**FULL)
+    en = notes.shop_info_multi("adress, timings and fone nambar?", "en")
+    assert en == (
+        "Our shop address: Main Road, Guntur.\nWe're open 10am to 9pm.\nYou can call the shop on 9876543210."
+    )
+    te = notes.shop_info_multi("అడ్రస్ ఎక్కడ? టైమింగ్స్?", "te")
+    assert te == "మా షాప్ అడ్రస్: Main Road, Guntur.\nమా షాప్ సమయాలు: 10am to 9pm."
+    assert notes.shop_info_multi("hoodie kavali", "en") is None
+
+
+def test_shop_info_multi_sunday_adds_hours_and_owner_confirms(configured):
+    assert notes.shop_info_multi("sunday open aa?", "tenglish") == "Sunday timings owner confirm chestaru."
+    configured(**FULL)
+    assert notes.shop_info_multi("aadivaram?", "tenglish") == (
+        "Ma shop timings: 10am to 9pm.\nSunday timings owner confirm chestaru."
+    )
+    assert notes.shop_info_multi("ఆదివారం", "te").endswith("ఆదివారం సమయాలు ఓనర్‌ నిర్ధారిస్తారు.")
+    assert notes.shop_info_multi("Sunday holiday?", "en").endswith("Sunday timings will be confirmed by the owner.")
+
+
+@pytest.mark.parametrize("text", ["assistant", "bot", "menu", "shopping", "assistant kavali", "అసిస్టెంట్", "MENU please"])
+def test_wants_assistant(text):
+    assert notes.wants_assistant(text)
+
+
+def test_wants_assistant_and_small_talk_negatives():
+    assert not notes.wants_assistant("owner please call me")
+    assert notes.is_small_talk("ok") and notes.is_small_talk("Thanks!") and notes.is_small_talk("👍")
+    assert not notes.is_small_talk("ok but blue size?")
+
+
+def test_human_turn_rules(configured):
+    t0 = datetime(2026, 1, 1, 10, tzinfo=UTC)
+    bot, cust, own = {"direction": "out"}, {"direction": "in"}, {"direction": "owner"}
+    ctx = handover_context("en")
+    assert bot_handover_open(ctx, [cust, bot, cust])
+    assert not bot_handover_open(ctx, [cust, bot, own, cust])
+    assert not bot_handover_open({}, [cust, own, cust])
+    # first message: the waiting note
+    reply, ctx1, stage = human_turn("hello?", ctx, [cust, bot, cust], t0)
+    assert reply.startswith("I've told the owner") and ctx1["human_note_sent"] is True and stage == "human"
+    msgs = [cust, bot, cust, bot, cust]
+    # next request: one acknowledgement, then silence for 10 minutes; small talk never acks
+    reply, ctx2, _ = human_turn("blue shirt?", ctx1, msgs, t0 + timedelta(minutes=1))
+    assert reply == "I've told the owner; they'll reply. To shop with me, send 'menu'."
+    assert human_turn("hello??", ctx2, msgs, t0 + timedelta(minutes=5))[0] is None
+    assert human_turn("ok", ctx2, msgs, t0 + timedelta(minutes=30))[0] is None
+    reply, ctx3, _ = human_turn("hello??", ctx2, msgs, t0 + timedelta(minutes=12))
+    assert reply and ctx3["ack_at"] != ctx2["ack_at"]
+    # shop facts while waiting (when configured), not counted as an acknowledgement
+    assert human_turn("adress?", ctx2, msgs, t0 + timedelta(minutes=2))[0] is None  # nothing configured
+    configured(**FULL)
+    reply, ctx4, _ = human_turn("adress and timings?", ctx2, msgs, t0 + timedelta(minutes=2))
+    assert "Main Road" in reply and "10am" in reply and ctx4 == ctx2
+    # back to the assistant, language kept
+    reply, ctx5, stage = human_turn("assistant kavali", {**ctx2, "language": "tenglish"}, msgs, t0)
+    assert stage == "assistant" and ctx5["language"] == "tenglish" and ctx5["v"] == 2
+    assert reply.startswith("Sare")
+    # after the owner replied: nothing at all, even shop facts or "menu"
+    for text in ("menu", "adress?", "hello?"):
+        assert human_turn(text, ctx2, [*msgs, own, cust], t0 + timedelta(hours=1)) == (None, ctx2, "human")
+
+
+def test_live_human_stage_shop_info_and_menu(fake_turn, configured):
+    configured(**FULL)
+    db = FakeDb(context=DialogueState(language="te").model_dump(mode="json"))
+    send(db, "owner")
+    assert db.session.state == "human"
+    info = send(db, "అడ్రస్ ఎక్కడ? ఫోన్ నంబర్?")
+    assert "Main Road, Guntur" in info["reply"] and "9876543210" in info["reply"]
+    assert db.session.messages[-1]["revision"] == db.session.revision  # permit() will allow it
+    assert db.session.context["human_note_sent"] is False  # the waiting note is still owed
+    back = send(db, "అసిస్టెంట్")
+    assert db.session.state == "assistant" and db.session.context["language"] == "te"
+    assert back["reply"].startswith("సరే")
+    assert len(fake_turn) == 1  # "menu" did not run the dialogue
+    send(db, "blue hoodie")
+    assert len(fake_turn) == 2  # the assistant answers again
+
+
+def test_live_owner_reply_stops_facts_and_menu(fake_turn, configured):
+    configured(**FULL)
+    db = FakeDb(context=DialogueState(language="en").model_dump(mode="json"))
+    send(db, "owner")
+    assert send(db, "Hi, owner here", from_me=True) == {}
+    assert send(db, "address?") == {}
+    assert send(db, "menu") == {}
+    assert db.session.state == "human" and len(fake_turn) == 1
+
+
+def test_live_human_stage_respects_disabled_agent(fake_turn, configured):
+    configured(**FULL)
+    human = {"state": "human", "context": handover_context("en"), "messages": [{"id": "x", "direction": "out", "text": "bye", "created_at": "2026-01-01T00:00:00+00:00"}]}
+    assert send(FakeDb(enabled=False, **human), "address?") == {}
+    assert send(FakeDb(enabled=False, **human), "menu") == {}
+    assert send(FakeDb(contact_enabled=False, **human), "menu") == {}

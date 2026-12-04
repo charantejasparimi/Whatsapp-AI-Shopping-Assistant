@@ -89,6 +89,7 @@ class ServiceFields(BaseModel):
     sizes: str | None = Field(None, max_length=80)
     date: str | None = Field(None, max_length=80)
     quantity: int | None = Field(None, ge=1, le=10_000)
+    notes: list[str] = Field(default_factory=list, max_length=8)  # free text that fits no field
 
 
 class TurnAction(BaseModel):
@@ -114,8 +115,11 @@ class DeliveryRef(BaseModel):
 
 
 class Pending(BaseModel):
-    kind: Literal["language", "choice", "reference", "relax", "owner_offer", "service"]
-    options: list[int] = Field(default_factory=list, max_length=3)  # product ids, kind=reference
+    # photo: we offered "photo kavala?" (options = product ids with a photo);
+    # question: we asked size/colour (field) or "more details?" (field None, options = product);
+    # more: we asked "Inka chupinchala?" after a browse page.
+    kind: Literal["language", "choice", "reference", "relax", "owner_offer", "service", "photo", "question", "more"]
+    options: list[int] = Field(default_factory=list, max_length=3)  # product ids, kind=reference/photo/question
     field: FilterField | None = None  # kind=relax: the constraint we asked to relax
     asks: int = Field(0, ge=0, le=5)
 
@@ -139,6 +143,7 @@ class DialogueState(BaseModel):
     refs: list[DeliveryRef] = Field(default_factory=list, max_length=10)  # this chat only, newest last
     pending: Pending | None = None
     service: ServiceFields | None = None
+    excluded: list[str] = Field(default_factory=list, max_length=5)  # categories the customer said no to
 
 
 def load_state(raw: dict[str, Any] | None) -> DialogueState:
@@ -185,7 +190,9 @@ class ProductFacts:
     def available(self, size: str | None = None, colour: str | None = None) -> list[Variant]:
         """Variants with at least one counted piece (qty > 0), narrowed to the size/colour.
         Each returned Variant keeps only the sizes with stock (and only `size` if given)."""
-        from app.palette import normalize_size  # local import keeps this module import-light
+        from app.palette import (
+            normalize_size,  # local import keeps this module import-light
+        )
 
         want = normalize_size(size) if size else None
         out: list[Variant] = []

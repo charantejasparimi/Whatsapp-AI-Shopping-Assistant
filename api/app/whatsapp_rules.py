@@ -617,21 +617,67 @@ _BROWSE_FILLER = _BASE_FILLER | {
 }
 
 
-def browse_request(text: str | None) -> Literal["all", "more"] | None:
+# Telugu-script spellings vary (and are often mistyped: "చుపించు", "ఉన్నయి"): match by stem.
+_SHOW_PREFIX = ("చూపించ", "చుపించ", "చూపిం", "చుపిం", "చూపండి", "చూపు", "చుపు")
+_HAVE_PREFIX = ("ఉన్నా", "ఉన్నయ", "ఉన్నై", "ఉంద", "ఉన్న")
+_WHAT_HAVE_PREFIX = ("ఏమున్న", "ఏముంద", "ఏమేమున్న")
+_BROWSE_EXTRA = {"everything", "evrything", "all", "products", "product", "batalu", "battalu", "బట్టలు", "దుస్తులు", "తెచ్చారు", "kottavi", "new", "kotha", "kottha", "latest", "arrivals",
+                 "variety", "varieties", "range", "catalogue", "catalog", "we", "can", "see", "i", "let",
+                 "please", "list", "full", "entire"}
+_CLEAR_BROWSE = {"anni", "all", "everything", "evrything", "other", "others", "vere", "else", "అన్నీ", "అన్ని",
+                 "వేరే", "batalu", "battalu", "బట్టలు", "దుస్తులు", "clothes", "dresses", "items",
+                 "products", "full", "entire", "collection", "stock", "range", "variety"}
+
+
+def _is_show(t: str) -> bool:
+    return t in _SHOW_WORDS or _starts(t, _SHOW_PREFIX)
+
+
+def _is_have(t: str) -> bool:
+    return t in _HAVE_WORDS or _starts(t, _HAVE_PREFIX)
+
+
+def _is_what_have(t: str) -> bool:
+    return t in _WHAT_HAVE or _starts(t, _WHAT_HAVE_PREFIX)
+
+
+def _browse_word(t: str) -> bool:
+    return (
+        t in _SHOW_WORDS or t in _HAVE_WORDS or t in _WHAT_WORDS or t in _WHAT_HAVE or t in _MORE_WORDS
+        or t in _ALL_WORDS or t in _BROWSE_EXTRA or t in _BROWSE_FILLER
+        or _is_show(t) or _is_have(t) or _is_what_have(t)
+    )
+
+
+def browse_request(text: str | None, allow: Iterable[str] = ()) -> Literal["all", "more"] | None:
     """A whole-message "show me what you have": "chupinchu", "anni chupinchu", "em undi",
-    "shop lo em unnai", "what do you have", "ఏమేమి ఉన్నాయి". "more" when it asks for more
-    ("inka em unnai", "show more", "ఇంకా ఏమున్నాయి")."""
+    "shop lo em unnai", "what do you have", "what all do you have", "show everything",
+    "ఏమేమి ఉన్నాయి", "అన్నీ చూపించు", "ఇంకా ఏం ఉన్నయి అన్ని చుపించు". "more" when it asks for
+    more ("inka em unnai", "show more", "ఇంకా ఏమున్నాయి"). `allow`: extra tokens accepted
+    (e.g. a brand name the dialogue checks against the catalogue)."""
     toks = _tokens(text)
     if not toks:
         return None
-    vocab = _SHOW_WORDS | _HAVE_WORDS | _WHAT_WORDS | _WHAT_HAVE | _MORE_WORDS | _ALL_WORDS
-    if not all(t in vocab or t in _BROWSE_FILLER for t in toks):
+    extra = {norm(a) for a in allow}
+    if not all(_browse_word(t) or t in extra for t in toks):
         return None
-    shows = any(t in _SHOW_WORDS or t in _WHAT_HAVE for t in toks)
-    asks = any(t in _HAVE_WORDS for t in toks) and any(t in _WHAT_WORDS or t in _MORE_WORDS for t in toks)
+    shows = any(_is_show(t) or _is_what_have(t) for t in toks)
+    asks = any(_is_have(t) for t in toks) and any(t in _WHAT_WORDS or t in _MORE_WORDS or t in _ALL_WORDS
+                                                  or t in _CLEAR_BROWSE for t in toks)
     if not (shows or asks):
         return None
     return "more" if any(t in _MORE_WORDS for t in toks) else "all"
+
+
+def browse_clears(text: str | None) -> bool:
+    """A browse that asks for everything / other things ("anni", "what all", "vere batalu"):
+    the current filters are dropped. A plain "inka em unnai" keeps them (next page)."""
+    return any(t in _CLEAR_BROWSE for t in _tokens(text))
+
+
+def browse_unknown_tokens(text: str | None) -> list[str]:
+    """Tokens a browse request does not know (a possible brand: "show me all Adidas products")."""
+    return [t for t in _tokens(text) if not _browse_word(t)]
 
 
 # ---------------------------------------------------------------- sizes, colours, numbers
@@ -788,3 +834,179 @@ def rule_action(inp: DialogueInput) -> TurnAction | None:
         # A bare "ok"/"haa"/"sorry" with no question pending: acknowledge (rendered as "ack").
         return TurnAction(action="thanks")
     return None
+
+
+# ---------------------------------------------------------------- order intent with details
+
+_ORDER_VERB_PREFIX = (
+    "teesukunt", "tisukunt", "theesukunt", "thesukunt", "tesukunt", "teeskunt", "tiskunt", "teeskont",
+    "konta", "kontanu", "konukunt", "konali", "konalani", "konukovali",
+    "తీసుకుంట", "తీసుకోవాలి", "తీసుకుంటా", "కొంటా", "కొనాలి", "కొనుక్కుంట", "కొనుక్కోవాలి",
+    "ఆర్డర్", "బుక్",
+)
+_ORDER_PHRASES = re.compile(
+    r"\b(i ?ll take|i will take|i ?d like to (buy|order|take)|i want to (buy|order|purchase)|"
+    r"want to (buy|order|purchase)|wanna (buy|order)|place (the |my |an )?order|confirm (the |my )?order|"
+    r"book (it|this|that|the)|i ?ll buy|i will buy|let me buy|"
+    r"how (do|can|should) i pay|how to pay|where do i pay|"
+    r"order (chey\w*|pett\w*|ivv\w*|kavali|place)|book (chey\w*)|buy (it|this|that|chey\w*))\b",
+    re.IGNORECASE,
+)
+_ORDER_BLOCK = {"where", "status", "track", "tracking", "cancel", "cancelled", "return", "refund", "exchange",
+                "ekkada", "vachindha", "vachinda", "reached", "delivered", "received", "yet", "ఎక్కడ", "క్యాన్సిల్"}
+
+
+def order_intent(text: str | None) -> bool:
+    """An order with or without item details: "teal M teesukuntanu", "raincoat teesukuntanu",
+    "రెయిన్ కోట్ కొంటాను", "ఆర్డర్ చేయాలి", "I'll take the blue hoodie in XL", "place the order",
+    "confirm my order", "how do I pay", "kontanu", "order cheyyali". Not a negation ("vaddu",
+    "don't") and not an order-status/return question."""
+    if is_purchase_intent(text):
+        return True
+    toks = _tokens(text)
+    if not toks or any(t in _NO_WORDS for t in toks) or any(t in _ORDER_BLOCK for t in toks):
+        return False
+    if any(_starts(t, _ORDER_VERB_PREFIX) for t in toks):
+        return True
+    return bool(_ORDER_PHRASES.search(norm(text)))
+
+
+# ---------------------------------------------------------------- bargaining
+
+_BARGAIN = re.compile(
+    r"\b(discount\w*|disc|offer\w*|bargain|negotiable|best price|last price|final price|lowest price|"
+    r"kam karo|kam|thaggin\w*|taggin\w*|thaggist\w*|taggist\w*|tagginch\w*|thagginch\w*|"
+    r"(takkuva|thakkuva|takuva) (chey\w*|ivv\w*|ki ivv\w*|cheyyara|chestara|pettandi)|"
+    r"can you do \d+|(rate|price|dhara) (tagg\w*|thagg\w*|takkuva chey\w*))\b"
+    r"|డిస్కౌంట్|తగ్గించ|తగ్గిస్త|తగ్గించండి|ఆఫర్|తక్కువ చేయ|తక్కువకి ఇవ్వ",
+    re.IGNORECASE,
+)
+
+
+def bargain_request(text: str | None) -> bool:
+    """"takkuva cheyandi", "discount", "rate taggincha", "తగ్గించండి", "any discount on this"."""
+    return bool(_BARGAIN.search(norm(text) if not _is_telugu(text or "") else (text or "")))
+
+
+# ---------------------------------------------------------------- restock
+
+_RESTOCK = re.compile(
+    r"\b(eppudu vast\w*|eppudu vachh?\w*|eppudu ost\w*|eppudostay\w*|when will (it|they|this|that) "
+    r"(be back|come|arrive|be available|be in stock)|when (is|are) (it|they)? ?(coming|back)|"
+    r"back in stock|restock\w*|notify|inform me|let me know when|new stock|stock eppudu|eppudu stock)\b"
+    r"|ఎప్పుడు వస్త|ఎప్పుడు వచ్చ|స్టాక్ ఎప్పుడు",
+    re.IGNORECASE,
+)
+
+
+def restock_request(text: str | None) -> bool:
+    """"jeans eppudu vastayi", "when will it be back", "notify me", "స్టాక్ ఎప్పుడు వస్తుంది"."""
+    return bool(_RESTOCK.search(text or ""))
+
+
+# ---------------------------------------------------------------- fit complaints
+
+_TOO_SMALL = {"chinnadi", "chinnadhi", "chinna", "tight", "tite", "small", "smaller", "short", "pottiga",
+              "chinnaga", "చిన్నది", "చిన్నగా", "టైట్", "పొట్టిగా"}
+_TOO_BIG = {"peddadi", "peddadhi", "pedda", "loose", "lose", "big", "bigger", "large", "long", "peddaga",
+            "వదులు", "పెద్దది", "పెద్దగా", "లూజ్"}
+_FIT_MARK = {"naku", "naaku", "too", "is", "very", "chala", "konchem", "avtundi", "avuthundi", "ayindi",
+             "undi", "for", "me", "నాకు", "చాలా", "అవుతుంది", "ఉంది", "కొంచెం", "fits", "fit"}
+
+
+def fit_complaint(text: str | None) -> tuple[Literal["small", "big"], str] | None:
+    """"S size naku chinnadi" (S is too small) -> ("small", "S"); "XL loose" -> ("big", "XL").
+    The size must be named apart from the fit word ("small"/"large" alone are sizes)."""
+    toks = _tokens(text)
+    if not toks or len(toks) > 10:
+        return None
+    size = None
+    for i, t in enumerate(toks):
+        if t in {"small", "large"}:
+            continue  # fit words here, not the size
+        if t in _SIZE_WORDS and (t not in {"s", "m", "l"} or i + 1 < len(toks) and _field_of(toks[i + 1]) == "size"
+                                 or i == 0):
+            size = _SIZE_WORDS[t]
+            break
+        if t.isdigit() and 22 <= int(t) <= 48:
+            size = t
+            break
+    if size is None:
+        return None
+    small = any(t in _TOO_SMALL for t in toks)
+    big = any(t in _TOO_BIG for t in toks)
+    if small == big:
+        return None
+    if not any(t in _FIT_MARK for t in toks) and len(toks) > 3:
+        return None
+    return ("small" if small else "big"), size
+
+
+# ---------------------------------------------------------------- language switch with a question
+
+def split_language(text: str | None) -> tuple[Language, str] | None:
+    """"ippudu English lo cheppu, any discount on this?" -> ("en", "any discount on this?").
+    The language part is a whole clause (separated by , . ! ? ;) that parse_language accepts."""
+    raw = text or ""
+    parts = [p for p in re.split(r"[,.!?;\n]+", raw) if p.strip()]
+    if len(parts) < 2:
+        return None
+    for i, part in enumerate(parts):
+        words = [w for w in _tokens(part) if w not in {"ippudu", "ika", "inka", "now", "from", "ఇప్పుడు", "ఇక"}]
+        lang = parse_language(" ".join(words), "assistant") if words else None
+        if lang:
+            rest = " ".join(p.strip() for j, p in enumerate(parts) if j != i).strip()
+            if norm(rest):
+                return lang, rest
+    return None
+
+
+# ---------------------------------------------------------------- comparisons over shown results
+
+_CHEAPEST_Q = re.compile(
+    r"\b(which|what|edi|yedi|edhi|evi|yevi)\b.*\b(cheap\w*|lowest|least|takkuva|thakkuva|low price)\b"
+    r"|\b(cheapest|lowest price)\b|ఏది.*తక్కువ|తక్కువ.*ఏది|ఏది తక్కువ",
+    re.IGNORECASE,
+)
+_BOTH = re.compile(r"\b(both|rendu|rendoo|rentini|rendintini|2 items)\b|రెండు|రెంటి", re.IGNORECASE)
+_BOTH_VERB = re.compile(r"\b(compare|show|chupinch\w*|chupi\w*|details|price|send|difference)\b|చూపి|తేడా",
+                        re.IGNORECASE)
+
+
+def cheapest_question(text: str | None) -> bool:
+    """"which is cheapest", "which one is cheaper", "ఏది తక్కువ", "edi takkuva"."""
+    return bool(_CHEAPEST_Q.search(text or "")) and len(_tokens(text)) <= 10
+
+
+def both_request(text: str | None) -> bool:
+    """"compare both", "show me both", "rendu chupinchu"."""
+    return bool(_BOTH.search(text or "")) and bool(_BOTH_VERB.search(text or "")) and len(_tokens(text)) <= 8
+
+
+# ---------------------------------------------------------------- photo yes
+
+_PHOTO_YES = {"chupinchu", "chupinchandi", "choopinchu", "chupandi", "pampu", "pampandi", "pampinchu", "send",
+              "show", "kavali", "kaavali", "want", "need", "photo", "pic", "photos", "pls", "please",
+              "పంపండి", "పంపు", "చూపించండి", "చూపించు", "కావాలి", "ఫోటో"}
+
+
+def photo_yes(text: str | None) -> bool:
+    """A yes to "photo kavala?": "haa", "yes", "ok", "chupinchu", "pampu", "పంపండి", "send"."""
+    if is_affirmative(text) or is_acknowledgement(text):
+        return True
+    toks = _tokens(text)
+    if any(t in _NO_WORDS for t in toks):
+        return False
+    return _only(toks, lambda t: t in _PHOTO_YES or t in _YES_WORDS or _is_show(t), _YES_FILLER | {"me", "it"})
+
+
+# ---------------------------------------------------------------- shop questions
+
+_SUNDAY = re.compile(
+    r"\b(sunday|sundays|aadivaram|adivaram|aadivaaram|holiday|holidays|selavu|festival|pandaga)\b|ఆదివారం|సెలవు|పండగ",
+    re.IGNORECASE,
+)
+
+
+def sunday_question(text: str | None) -> bool:
+    return bool(_SUNDAY.search(text or ""))
