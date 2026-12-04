@@ -497,18 +497,75 @@ def _title_list(value: str | Iterable[str] | None) -> list[str]:
     return [v for v in value if v]
 
 
+_CAPTION = re.compile(
+    r"^(?P<title>.*?)\s*(?:\((?P<colour>[^()]{1,40})\))?\s*"
+    r"(?:(?:₹|\brs\.?|\binr\b)\s*(?P<amount>\d[\d,]*(?:\.\d+)?)(?:\s*/-)?)?\s*$",
+    re.IGNORECASE,
+)
+
+
+def caption_parts(quoted_text: str | None) -> tuple[str, str | None, float | None]:
+    """A product photo caption split into (title, colour, amount):
+    "Printed Men Trunk (blue) ₹86" -> ("Printed Men Trunk", "blue", 86.0);
+    "Solid Men Trunk ₹80" -> ("Solid Men Trunk", None, 80.0). A leading "[Photo]" and any lines
+    after the first are ignored. Text that is not caption-shaped comes back whole as the title."""
+    q = (quoted_text or "").strip()
+    if q.lower().startswith("[photo]"):
+        q = q[len("[photo]"):].strip()
+    lines = [line.strip() for line in q.splitlines() if line.strip()]
+    first = lines[0] if lines else ""
+    m = _CAPTION.match(first)
+    if not m or not m.group("title").strip():
+        return first, None, None
+    amount = None
+    if m.group("amount"):
+        try:
+            amount = float(m.group("amount").replace(",", ""))
+        except ValueError:
+            amount = None
+    colour = (m.group("colour") or "").strip() or None
+    return m.group("title").strip(" -·,"), colour, amount
+
+
+def is_caption(quoted_text: str | None) -> bool:
+    """Looks like one of our product photo captions: a title followed by a ₹ amount, or a
+    "[Photo]" quote."""
+    q = (quoted_text or "").strip()
+    if q.lower().startswith("[photo]"):
+        return True
+    _title, _colour, amount = caption_parts(q)
+    return amount is not None
+
+
+def _title_match(title: str, wanted: set[str], prefix: str | None) -> bool:
+    n = norm(title)
+    if not n:
+        return False
+    if n in wanted:
+        return True
+    return bool(prefix) and len(prefix) >= 6 and n.startswith(prefix)  # a "…"-shortened caption
+
+
 def resolve_quote(
     state: DialogueState,
     reply_to_id: str | None,
     quoted_text: str | None,
     titles: Mapping[int, str | Iterable[str]] | None = None,
+    *,
+    prices: Mapping[int, float | None] | None = None,
+    colours: Mapping[int, Iterable[str]] | None = None,
+    extra_ids: Iterable[int] = (),
 ) -> tuple[QuoteKind, list[int]]:
     """Which of *this chat's* shown products a quoted reply points at.
 
     1. reply_to_id found in state.refs -> that message's product ids (single/multi).
-    2. else quoted text (leading "[Photo]" removed; whole text or its first line) equals a title
-       of a product in last_results/refs -> single (several equal titles -> multi).
-       `titles` maps product id -> title or titles (English and Telugu); without it, step 2 is skipped.
+    2. else quoted text (leading "[Photo]" removed; whole text, its first line, or the caption
+       title with a trailing "(colour)" and "₹amount" removed) equals a title of a product in
+       last_results/refs -> single (several equal titles -> multi). `titles` maps product id ->
+       title or titles (English and Telugu); without it, step 2 is skipped. When nothing in this
+       chat matches, the caller's `extra_ids` (the chat's catalogue shortlist) are tried.
+       Several products with the caption's title are narrowed by the ₹ amount (`prices`) and
+       then the colour (`colours`: id -> colour keys/names).
     3. reply_to_id present but unmatched -> ("unknown", []). Other chats are never searched.
     Otherwise ("none", []).
     """
@@ -527,14 +584,34 @@ def resolve_quote(
             q = q[len("[photo]"):].strip()
         lines = [line for line in q.splitlines() if line.strip()]
         wanted = {norm(q)} | ({norm(lines[0])} if lines else set())
+        title, colour, amount = caption_parts(q)
+        prefix = None
+        if title:
+            if title.endswith(("…", "...")):
+                prefix = norm(title.rstrip(".…"))
+            else:
+                wanted.add(norm(title))
+                if colour:
+                    wanted.add(norm(f"{title} {colour}"))  # "Shirt (slim fit) ₹500": the parens are the name
         wanted.discard("")
         allowed: list[int] = list(state.last_results)
         for ref in state.refs:
             allowed.extend(ref.p)
         hits: list[int] = []
-        for pid in dict.fromkeys(allowed):
-            if any(norm(t) in wanted for t in _title_list(titles.get(pid))):
-                hits.append(pid)
+        for pool in (allowed, list(extra_ids)):
+            hits = [
+                pid for pid in dict.fromkeys(pool)
+                if any(_title_match(t, wanted, prefix) for t in _title_list(titles.get(pid)))
+            ]
+            if hits:
+                break
+        if len(hits) > 1 and amount is not None and prices:
+            by_price = [pid for pid in hits if prices.get(pid) is not None and float(prices[pid]) == amount]
+            hits = by_price or hits
+        if len(hits) > 1 and colour and colours:
+            c = norm(colour)
+            by_colour = [pid for pid in hits if any(norm(x) == c for x in colours.get(pid) or ())]
+            hits = by_colour or hits
         if len(hits) == 1:
             return "single", hits
         if hits:

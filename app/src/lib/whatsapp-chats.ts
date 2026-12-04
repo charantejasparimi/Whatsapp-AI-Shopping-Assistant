@@ -101,10 +101,10 @@ export function useScreenActive(): boolean {
   return focused && foreground;
 }
 
-type Poll<T> = { data: T | null; error: LoadError | null; loading: boolean; retry: () => void };
+export type Poll<T> = { data: T | null; error: LoadError | null; loading: boolean; retry: () => void };
 
 // Polls `path` every `interval` ms while `active`. Clears data when the path or key changes.
-function usePoll<T>(path: string | null, active: boolean, key: string, interval = 3000): Poll<T> {
+export function usePoll<T>(path: string | null, active: boolean, key: string, interval = 3000): Poll<T> {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<LoadError | null>(null);
   const [loading, setLoading] = useState(true);

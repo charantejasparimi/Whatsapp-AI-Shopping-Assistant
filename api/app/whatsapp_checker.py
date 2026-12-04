@@ -6,7 +6,7 @@ this turn's facts; the script must match the customer's language; and the reply 
 with at most one question. See docs/whatsapp-agent/v3-design.md (step 4).
 
 Each problem is reported as "<code>: <detail>" where code is one of
-price, product, colour, size, fabric, quantity, promise, shop, language, shape.
+price, product, colour, size, fabric, quantity, promise, shop, language, shape, id.
 The checker is deliberately conservative (a rejected draft falls back to the safe template
 reply), but tries to accept natural correct replies, including negations such as
 "XL ledu" / "red is not available".
@@ -172,6 +172,12 @@ _LETTER_SIZE_CI = re.compile(r"(?<![A-Za-z0-9'’])(XXXS|XXS|XS|XXXXXL|XXXXL|XXX
 _LETTER_SIZE_CS = re.compile(r"(?<![A-Za-z0-9'’&/.-])([SML])(?![A-Za-z0-9'’&])")
 _NUM_SIZE = re.compile(r"(?<![\d₹,.])(2[6-9]|3\d|4[0-6])(?![\d,.%:])")
 _SIZE_CONTEXT = re.compile(r"(?i)\b(size|sizes|waist|chest|saiju|saizu)\b|సైజ్|సైజు|సైజులు|సైజ్‌")
+# Internal ids must never reach a customer: "(ID 131)", "ID 131", "id: 131", "#131".
+_ID_LABEL = re.compile(r"(?<![A-Za-z0-9])(?:id|ids|product\s*id)\s*[:#=]?\s*#?\s*\d{1,6}(?![\d])|(?<![\w&])#\d{2,6}\b", re.I)
+_ID_LIST = re.compile(r"(?<![\d₹.,/])(\d{2,4})(?:\s*,\s*(\d{2,4}))+(?![\d%]|[.,]\d)")
+_ID_BEFORE_TITLE = re.compile(r"(?<![\d₹.,/])(\d{2,4})\s*[-:.)]?\s*$")
+# Tenglish particles that never belong in an English reply.
+_TENGLISH_IN_ENGLISH = re.compile(r"(?<![A-Za-z])(andi|undi|kavala|ledu)(?![A-Za-z])", re.I)
 _TOKEN = re.compile(f"[{_WORD_CHARS}'’]+|[,]|[.!?？;\\n]")
 
 
@@ -481,6 +487,24 @@ def check_reply(
         qty_spans.append((m.start(), m.start() + len(m.group(1))))
     work = _mask(work, qty_spans)
 
+    # ---- internal ids ("(ID 131)", "ID 131", "131 Printed Men Trunk", "185, 181")
+    for m in _ID_LABEL.finditer(work):
+        add("id", f"exposes an internal id: '{m.group(0).strip()}'")
+    for m in _ID_LIST.finditer(work):
+        if re.fullmatch(r"\d{1,2},\d{3}", m.group(0)):
+            continue  # a formatted amount "12,999", not a list ("185,181" is a list)
+        nums = [int(x) for x in re.findall(r"\d+", m.group(0))]
+        window = work[max(0, m.start() - 30): m.end() + 30]
+        if all(26 <= n <= 46 for n in nums) or _SIZE_CONTEXT.search(window):
+            continue  # waist sizes "32, 34, 36"
+        if fact_prices and all(Decimal(n) in fact_prices for n in nums):
+            continue  # prices written without ₹
+        add("id", f"lists internal ids: '{m.group(0).strip()}'")
+    for s0, _e0 in _title_spans(work, {p.title_en for p in facts} | set(catalogue_titles)):
+        m = _ID_BEFORE_TITLE.search(work[max(0, s0 - 12): s0])
+        if m and not _NUM_SIZE.fullmatch(m.group(1)):
+            add("id", f"number before a product name looks like an internal id: '{m.group(1)}'")
+
     # ---- products (titles)
     fact_titles: set[str] = set()
     for p in facts:
@@ -581,6 +605,9 @@ def check_reply(
     else:
         if te_count:
             add("language", f"{lang} reply contains Telugu script")
+        if lang == "en":
+            for m in _TENGLISH_IN_ENGLISH.finditer(work):
+                add("language", f"English reply uses the Tenglish word '{m.group(0)}'")
         if lang == "tenglish":
             words = re.findall(r"[A-Za-z']+", text)
             if len(words) > 6 and not any(w.lower() in TENGLISH_MARKERS for w in words):

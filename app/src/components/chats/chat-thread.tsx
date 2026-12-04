@@ -6,13 +6,23 @@ import { ChevronLeft } from '../icons';
 import { Txt } from '../txt';
 import type { ChatContact, ChatMessage, ChatProduct } from '@/lib/whatsapp-chats';
 import { messageDay, resume, useChatHistory } from '@/lib/whatsapp-chats';
+import type { CustomerRequest } from '@/lib/whatsapp-requests';
 import { colors } from '@/theme';
 
 import { ChatBubble, GREEN } from './chat-bubble';
+import { KindBadge, sentence } from './request-badge';
 import { StateBanner } from './state-banner';
 
 // Read-only conversation for one approved contact. Viewing or switching sends nothing.
-export function ChatThread({ contact, active, ownerKey, onBack }: { contact: ChatContact; active: boolean; ownerKey: string; onBack?: () => void }) {
+export function ChatThread({ contact, active, ownerKey, onBack, requests, onOpenRequests }: {
+  contact: ChatContact;
+  active: boolean;
+  ownerKey: string;
+  onBack?: () => void;
+  // This contact's open (new) requests; the strip shows at most two.
+  requests?: CustomerRequest[];
+  onOpenRequests?: () => void;
+}) {
   const { t } = useTranslation();
   const history = useChatHistory(contact.id, active, ownerKey);
   const [busy, setBusy] = useState(false);
@@ -35,6 +45,7 @@ export function ChatThread({ contact, active, ownerKey, onBack }: { contact: Cha
       <Txt weight={700} style={{ fontSize: 19 }} accessibilityRole="header" numberOfLines={1}>{contact.name || contact.phone}</Txt>
       {contact.name ? <Txt style={styles.muted}>{contact.phone}</Txt> : null}
     </View>
+    {requests?.length ? <RequestStrip requests={requests} onPress={onOpenRequests} /> : null}
     <ScrollView ref={scroll} contentContainerStyle={styles.body} onContentSizeChange={() => scroll.current?.scrollToEnd({ animated: false })}>
       {history.loading && !data && !history.error ? <ActivityIndicator color={GREEN} style={{ marginTop: 24 }} /> : null}
       {history.error && history.error !== 'key' ? <Notice alert text={t(history.error === 'unavailable' ? 'chats.unavailable' : history.error === 'denied' ? 'chats.accessDenied' : data ? 'chats.historyError' : 'common.networkError')} action={t('common.tryAgain')} onPress={history.retry} /> : null}
@@ -45,6 +56,20 @@ export function ChatThread({ contact, active, ownerKey, onBack }: { contact: Cha
         <Txt style={[styles.muted, { textAlign: 'center' }]}>{t('chats.latestNote')}</Txt>
       </> : null}
     </ScrollView>
+  </View>;
+}
+
+function RequestStrip({ requests, onPress }: { requests: CustomerRequest[]; onPress?: () => void }) {
+  const { t } = useTranslation();
+  return <View style={styles.strip} accessibilityLabel={t('chats.openRequests', { n: requests.length })}>
+    {requests.slice(0, 2).map((item) => <Pressable key={item.id} accessibilityRole="button" accessibilityHint={t('chats.openRequestsHint')} onPress={onPress}
+      style={({ pressed }) => [styles.stripRow, pressed && { opacity: 0.8 }]}>
+      <KindBadge kind={item.kind} />
+      <Txt numberOfLines={1} style={styles.stripText}>{sentence(item, t)}</Txt>
+    </Pressable>)}
+    {requests.length > 2 ? <Pressable accessibilityRole="button" onPress={onPress} style={styles.stripMore}>
+      <Txt weight={600} style={[styles.muted, { color: GREEN }]}>{t('chats.moreRequests', { n: requests.length - 2 })}</Txt>
+    </Pressable> : null}
   </View>;
 }
 
@@ -92,5 +117,9 @@ const styles = StyleSheet.create({
   day: { alignSelf: 'center', backgroundColor: colors.chip, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 2, marginVertical: 4 },
   dayText: { fontSize: 11, lineHeight: 17, color: colors.muted },
   notice: { backgroundColor: '#fff', borderRadius: 12, borderWidth: 1, borderColor: colors.line, padding: 12, gap: 8 },
+  strip: { paddingHorizontal: 16, paddingVertical: 8, gap: 6, backgroundColor: colors.stockTint, borderBottomWidth: 1, borderBottomColor: colors.line },
+  stripRow: { minHeight: 36, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  stripText: { flex: 1, minWidth: 0, fontSize: 13, lineHeight: 20 },
+  stripMore: { minHeight: 32, justifyContent: 'center', alignSelf: 'flex-start' },
   retry: { minHeight: 44, borderWidth: 1, borderColor: GREEN, borderRadius: 10, paddingHorizontal: 14, alignItems: 'center', justifyContent: 'center', alignSelf: 'flex-start' },
 });

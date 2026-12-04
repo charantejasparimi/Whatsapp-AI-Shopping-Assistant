@@ -272,6 +272,10 @@ class DialogueOutput:
     provider_error: str | None = None
     draft_used: bool = False  # v3: the planner's checked draft was sent instead of the templates
     draft_problems: list[str] = field(default_factory=list)  # v3: why the checker rejected the draft
+    # Customer requests for the owner ("leads"), built from facts only, never model text:
+    # {"kind": "order"|"interest"|"service", "product_id": int|None, "colour_key": str|None,
+    #  "size_label": str|None, "price": Decimal|None, "note": str|None}
+    leads: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass

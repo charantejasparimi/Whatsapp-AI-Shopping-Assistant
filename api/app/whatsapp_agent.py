@@ -11,6 +11,7 @@ import json
 import logging
 import secrets
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Literal
 from uuid import uuid4
@@ -18,7 +19,7 @@ from uuid import uuid4
 from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 
 from app import whatsapp_dialogue as dialogue
 from app import whatsapp_notes as notes
@@ -28,8 +29,10 @@ from app.db import Db, get_sessionmaker
 from app.models import (
     WhatsAppAgentSettings,
     WhatsAppConversation,
+    WhatsAppRequest,
     WhatsAppTestContact,
 )
+from app.palette import COLOUR_INFO
 from app.whatsapp import _private, owner_access
 from app.whatsapp_catalogue import FixtureCatalogue, SqlCatalogue, readiness
 from app.whatsapp_contacts import normalize_phone
@@ -642,6 +645,8 @@ async def event(body: Event, db: Db):
             "epoch": out.state.epoch,
         },
     )
+    if out.leads:
+        await save_leads(db, contact_id, out.leads, datetime.now(UTC))
     await db.commit()
     result = {"reply": reply, "reply_token": token, "images": images}
     if len(shown) == 1:
@@ -649,6 +654,259 @@ async def event(body: Event, db: Db):
         if colour:
             result["colour_key"] = colour
     return result
+
+
+# --- Customer requests ("leads") -------------------------------------------------------------
+# Rows for the owner, written only from live turns (never the simulator).
+
+LEAD_WINDOW = timedelta(hours=24)
+LEAD_KINDS = ("order", "interest", "service")
+LEAD_FIELDS = ("kind", "product_id", "colour_key", "size_label", "price", "note")
+
+
+def _clean_lead(lead: dict) -> dict | None:
+    """A dialogue lead bounded to the table's columns; None when unusable."""
+    if not isinstance(lead, dict) or lead.get("kind") not in LEAD_KINDS:
+        return None
+    pid = lead.get("product_id")
+    pid = pid if isinstance(pid, int) and not isinstance(pid, bool) and pid > 0 else None
+    if lead["kind"] in ("order", "interest") and pid is None:
+        return None
+    price = lead.get("price")
+    try:
+        price = Decimal(str(price)) if price is not None else None
+    except (InvalidOperation, ValueError):
+        price = None
+    if price is not None and (price < 0 or price >= Decimal("100000000")):
+        price = None
+
+    def short(key: str, n: int) -> str | None:
+        v = lead.get(key)
+        return str(v)[:n] if v else None
+
+    note = short("note", 1000)
+    if lead["kind"] == "service" and not note:
+        return None
+    return {
+        "kind": lead["kind"],
+        "product_id": pid,
+        "colour_key": short("colour_key", 30),
+        "size_label": short("size_label", 12),
+        "price": price,
+        "note": note,
+    }
+
+
+def plan_leads(existing: list[dict], leads: list[dict], now: datetime) -> list[tuple]:
+    """What to write for this turn's leads, given this contact's requests from the last 24 hours
+    (dicts with id, kind, product_id, colour_key, size_label, status, created_at). Pure.
+
+    Returns ops: ("insert", fields) or ("update", row_id, fields). Rules:
+    - interest: skipped when the same product already has a 'new' interest or order (24h);
+    - order: an order for the same product + size + colour in the last 24h is updated (price) instead of adding one, but only while it is still 'new' — a repeat order after the owner
+      marked it done becomes a new card; a new order marks that product's earlier
+      'new' interests done;
+    - service: the contact's latest 'new' service enquiry (24h) gets the new summary, else a row.
+    Leads later in the same list see the earlier ones (a just-inserted row counts as existing)."""
+    cutoff = now - LEAD_WINDOW
+    rows: list[dict] = []
+    for r in existing:
+        at = r.get("created_at")
+        if at is not None and at.tzinfo is None:
+            at = at.replace(tzinfo=UTC)
+        if at is None or at >= cutoff:
+            rows.append(dict(r))
+    ops: list[tuple] = []
+    inserts: list[dict] = []  # same objects as in ops, so later leads can amend them
+
+    def update(row: dict, fields: dict) -> None:
+        row.update(fields)
+        if row.get("id") is None:
+            row["_insert"].update(fields)
+        else:
+            ops.append(("update", row["id"], dict(fields)))
+
+    def insert(fields: dict) -> None:
+        data = dict(fields)
+        ops.append(("insert", data))
+        inserts.append(data)
+        rows.append({**fields, "id": None, "status": "new", "created_at": now, "_insert": data})
+
+    for raw in leads:
+        lead = _clean_lead(raw)
+        if lead is None:
+            continue
+        kind, pid = lead["kind"], lead["product_id"]
+        if kind == "interest":
+            if any(r["kind"] in ("interest", "order") and r.get("product_id") == pid and r.get("status") == "new"
+                   for r in rows):
+                continue
+            insert(lead)
+        elif kind == "order":
+            # Only an still-open (new) order is refreshed; once the owner marked it done, a repeat
+            # order is a fresh card so it is never missed.
+            same = [r for r in rows if r["kind"] == "order" and r.get("product_id") == pid and r.get("status") == "new"
+                    and r.get("size_label") == lead["size_label"] and r.get("colour_key") == lead["colour_key"]]
+            if same:
+                update(same[-1], {"price": lead["price"], "status": "new", "updated_at": now})
+            else:
+                insert(lead)
+            for r in rows:
+                if r["kind"] == "interest" and r.get("product_id") == pid and r.get("status") == "new":
+                    update(r, {"status": "done", "updated_at": now})
+        else:  # service
+            open_ = [r for r in rows if r["kind"] == "service" and r.get("status") == "new"]
+            if open_:
+                if open_[-1].get("note") != lead["note"]:
+                    update(open_[-1], {"note": lead["note"], "updated_at": now})
+            else:
+                insert(lead)
+    for data in inserts:
+        data.pop("updated_at", None)
+        if data.get("status") == "new":
+            data.pop("status")
+    return ops
+
+
+async def save_leads(db, contact_id: int, leads: list[dict], now: datetime) -> None:
+    """Write this turn's leads inside a savepoint: a failure (e.g. the table is not migrated
+    yet) is logged and never blocks the reply."""
+    try:
+        async with db.begin_nested():
+            rows = (
+                await db.execute(
+                    select(WhatsAppRequest).where(
+                        WhatsAppRequest.contact_id == contact_id,
+                        WhatsAppRequest.created_at >= now - LEAD_WINDOW,
+                    ).order_by(WhatsAppRequest.created_at, WhatsAppRequest.id)
+                )
+            ).scalars().all()
+            by_id = {r.id: r for r in rows}
+            existing = [
+                {
+                    "id": r.id, "kind": r.kind, "product_id": r.product_id, "colour_key": r.colour_key,
+                    "size_label": r.size_label, "status": r.status, "created_at": r.created_at, "note": r.note,
+                }
+                for r in rows
+            ]
+            for op in plan_leads(existing, leads, now):
+                if op[0] == "insert":
+                    db.add(WhatsAppRequest(contact_id=contact_id, **op[1]))
+                else:
+                    row = by_id.get(op[1])
+                    if row is not None:
+                        for key, value in op[2].items():
+                            setattr(row, key, value)
+            await db.flush()
+    except Exception as exc:  # noqa: BLE001 - leads are a convenience; the reply must still go
+        logger.warning("WhatsApp request not saved: %s", type(exc).__name__)
+
+
+def _money(value) -> float | None:
+    return float(value) if value is not None else None
+
+
+async def request_items(db, rows: list) -> list[dict]:
+    """Owner view of request rows: contact, product (title, brand, price, short-lived thumb)."""
+    from app.uploads import presign_get
+
+    contact_ids = list({r.contact_id for r in rows})
+    contacts = {}
+    if contact_ids:
+        found = (
+            await db.execute(select(WhatsAppTestContact).where(WhatsAppTestContact.id.in_(contact_ids)))
+        ).scalars().all()
+        contacts = {c.id: {"id": c.id, "name": c.name, "phone": c.phone} for c in found}
+    product_ids = list(dict.fromkeys(r.product_id for r in rows if r.product_id))
+    facts = {}
+    if product_ids:
+        try:
+            facts = {p.id: p for p in await SqlCatalogue(db).get(product_ids)}
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("WhatsApp request products unavailable: %s", type(exc).__name__)
+            facts = {}
+    thumbs: dict[tuple[int, str | None], str | None] = {}
+
+    def thumb(p, colour: str | None) -> str | None:
+        key = (p.id, colour)
+        if key not in thumbs:
+            photo = next((v.photo_key for v in p.variants if v.photo_key and v.colour_key == colour), None)
+            photo = photo or next((v.photo_key for v in p.variants if v.photo_key), None)
+            url = None
+            if photo:
+                try:
+                    url = presign_get(photo, ttl=900)
+                except Exception:  # noqa: BLE001 - a missing thumbnail never hides the request
+                    url = None
+            thumbs[key] = url
+        return thumbs[key]
+
+    items = []
+    for r in rows:
+        p = facts.get(r.product_id) if r.product_id else None
+        product = None
+        if p is not None:
+            product = {
+                "id": p.id,
+                "title": p.title_en,
+                "brand": p.brand,
+                "price": _money(p.price),
+                "thumb_url": thumb(p, r.colour_key),
+            }
+        info = COLOUR_INFO.get(r.colour_key) if r.colour_key else None
+        items.append(
+            {
+                "id": r.id,
+                "kind": r.kind,
+                "status": r.status,
+                "created_at": r.created_at.isoformat() if r.created_at else None,
+                "contact": contacts.get(r.contact_id, {"id": r.contact_id, "name": None, "phone": None}),
+                "product": product,
+                "colour_key": r.colour_key,
+                "colour_name": info[0] if info else None,
+                "size_label": r.size_label,
+                "price": _money(r.price),
+                "note": r.note,
+            }
+        )
+    return items
+
+
+@owner.get("/requests")
+async def list_requests(
+    db: Db, response: Response, status: Literal["new", "done", "all"] = "new", limit: int = 50
+):
+    _private(response)
+    limit = max(1, min(limit, 200))
+    query = select(WhatsAppRequest).order_by(WhatsAppRequest.created_at.desc(), WhatsAppRequest.id.desc())
+    if status != "all":
+        query = query.where(WhatsAppRequest.status == status)
+    rows = (await db.execute(query.limit(limit))).scalars().all()
+    new_count = (
+        await db.execute(select(func.count()).select_from(WhatsAppRequest).where(WhatsAppRequest.status == "new"))
+    ).scalar_one()
+    items = await request_items(db, list(rows))
+    await db.rollback()
+    return {"items": items, "counts": {"new": int(new_count)}}
+
+
+class RequestPatch(BaseModel):
+    status: Literal["new", "done"]
+
+
+@owner.patch("/requests/{request_id}")
+async def update_request(request_id: int, body: RequestPatch, db: Db, response: Response):
+    _private(response)
+    row = await db.get(WhatsAppRequest, request_id)
+    if row is None:
+        raise HTTPException(404, "request_not_found")
+    row.status = body.status
+    row.updated_at = datetime.now(UTC)
+    await db.commit()
+    await db.refresh(row)
+    items = await request_items(db, [row])
+    await db.rollback()
+    return items[0]
 
 
 class Permit(BaseModel):

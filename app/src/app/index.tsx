@@ -8,6 +8,9 @@ import { BoxIcon, ChevronRight, ClipboardIcon } from '@/components/icons';
 import { LanguageSwitch } from '@/components/language-switch';
 import { Txt } from '@/components/txt';
 import { useOrderSummary } from '@/lib/orders';
+import { useOwnerKey } from '@/lib/owner-key';
+import { useScreenActive } from '@/lib/whatsapp-chats';
+import { useNewRequestCount } from '@/lib/whatsapp-requests';
 import { useSummary } from '@/lib/stock';
 import { LinearGradient } from 'expo-linear-gradient';
 
@@ -30,6 +33,8 @@ export default function Home() {
       ]
     : [];
   const orders = useOrderSummary().data;
+  // New WhatsApp customer requests; hidden when zero or on any error (e.g. locked or older server).
+  const requests = useNewRequestCount(useScreenActive(), useOwnerKey());
   const orderChips = orders
     ? [
         ...(orders.new > 0 ? [{ label: t('home.newOrders', { count: orders.new, n: fmt(orders.new) }) }] : []),
@@ -45,8 +50,12 @@ export default function Home() {
           <Pressable accessibilityRole="link" onPress={() => router.push('/whatsapp')} style={{ minHeight: 44, justifyContent: 'center' }}>
             <Txt weight={700} style={{ color: '#1E9E5A', fontSize: 15 }}>WhatsApp</Txt>
           </Pressable>
-          <Pressable accessibilityRole="link" onPress={() => router.push('/chats')} style={{ minHeight: 44, justifyContent: 'center', paddingRight: 8 }}>
+          <Pressable accessibilityRole="link" accessibilityLabel={requests > 0 ? t('chats.homeRequests', { name: t('chats.title'), n: requests }) : undefined}
+            onPress={() => router.push('/chats')} style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 6, paddingRight: 8 }}>
             <Txt weight={700} style={{ color: '#1E9E5A', fontSize: 15 }}>{t('chats.title')}</Txt>
+            {requests > 0 ? <View style={styles.badge}>
+              <Txt weight={700} style={{ fontSize: 11, lineHeight: 16, color: colors.onLime }}>{requests > 99 ? '99+' : requests}</Txt>
+            </View> : null}
           </Pressable>
         </View>
         <LanguageSwitch variant="soft" />
@@ -166,6 +175,7 @@ function SideCard({ href, chips = [], Icon, title, subtitle }: CardProps) {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, paddingHorizontal: 20, paddingTop: 12, paddingBottom: 24, gap: 14 },
+  badge: { minWidth: 20, height: 20, borderRadius: 10, paddingHorizontal: 5, backgroundColor: colors.lime, borderWidth: 1, borderColor: colors.onLime, alignItems: 'center', justifyContent: 'center' },
   top: { flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center' },
   date: { fontSize: 13, color: '#6B7080' },
   hello: { fontSize: 28, letterSpacing: -0.3, marginTop: 2, color: '#2B2F3A' },

@@ -56,6 +56,7 @@ from app.whatsapp_rules import (
     browse_request,
     browse_unknown_tokens,
     budget_in,
+    caption_parts,
     cheapest_question,
     colour_in,
     detail_topic_hint,
@@ -63,6 +64,7 @@ from app.whatsapp_rules import (
     greeting_or_thanks,
     is_acknowledgement,
     is_affirmative,
+    is_caption,
     is_negative,
     is_owner_request,
     media_kind,
@@ -211,6 +213,69 @@ def _out(
     **kw: Any,
 ) -> DialogueOutput:
     return DialogueOutput(reply=reply, stage=stage, state=state, action=action, resolved_by=resolved_by, **kw)  # type: ignore[arg-type]
+
+
+# ---- customer requests ("leads") for the owner: built from catalogue facts and the customer's own
+# stated choices only, never from model text.
+
+
+def _lead(
+    kind: str,
+    p: ProductFacts | None = None,
+    *,
+    colour: str | None = None,
+    size: str | None = None,
+    note: str | None = None,
+) -> dict[str, Any]:
+    return {
+        "kind": kind,
+        "product_id": p.id if p is not None else None,
+        "colour_key": colour if colour and colour != "untagged" and colour in COLOUR_INFO else None,
+        "size_label": (normalize_size(size) or None) if size else None,
+        "price": p.price if p is not None else None,
+        "note": note[:500] if note else None,
+    }
+
+
+def _interest(p: ProductFacts, colour: str | None = None, size: str | None = None) -> dict[str, Any]:
+    """Interest in one product; a colour/size is kept only when that variant is in stock."""
+    if colour and not p.available(None, colour):
+        colour = None
+    if size and not p.available(size, colour):
+        size = None
+    return _lead("interest", p, colour=colour, size=size)
+
+
+def service_summary(service: ServiceFields | None) -> str | None:
+    """'Printing; design: school logo; quantity: 50; sizes: 20 M, 20 L; date: before 15th; notes: ...'
+    (English labels; the values are the customer's own words)."""
+    if service is None:
+        return None
+    parts: list[str] = []
+    if service.kind:
+        parts.append(service.kind.capitalize())
+    for name in ("design", "quantity", "sizes", "date"):
+        value = getattr(service, name)
+        if value:
+            parts.append(f"{name}: {value}")
+    if service.notes:
+        parts.append("notes: " + "; ".join(service.notes[-3:]))
+    return "; ".join(parts) or None
+
+
+def _service_lead(service: ServiceFields | None) -> dict[str, Any] | None:
+    note = service_summary(service)
+    return _lead("service", note=note) if note else None
+
+
+def _with_complete_service(out: DialogueOutput) -> DialogueOutput:
+    """A service summary with every field known is a request for the owner."""
+    s = out.state.service
+    if s is not None and s.kind and _service_missing(s) is None:
+        lead = _service_lead(s)
+        if lead is not None and lead not in out.leads:
+            out.leads.append(lead)
+    return out
 
 
 def _shopping_patch(p: FilterPatch) -> bool:
@@ -669,12 +734,7 @@ async def _assistant_turn(
         inp = _replace(inp, text=text)
 
     # Quote resolution first (it also informs the model).
-    quote_kind, quote_ids = "none", []
-    if inp.reply_to_id or inp.quoted_text:
-        ids = list(state.last_results) + [pid for ref in state.refs for pid in ref.p]
-        facts = await _facts(catalogue, ids)
-        titles = {pid: [x for x in (p.title_en, p.title_te) if x] for pid, p in facts.items()}
-        quote_kind, quote_ids = resolve_quote(state, inp.reply_to_id, inp.quoted_text, titles)
+    quote_kind, quote_ids = await _resolve_quote(inp, state, catalogue)
     probe = DialogueInput(text=text, stage="assistant", state=state, history=inp.history,
                           reply_to_id=inp.reply_to_id, quoted_text=inp.quoted_text, is_forwarded=inp.is_forwarded)
 
@@ -752,6 +812,45 @@ async def _assistant_turn(
     out = await _dispatch(action, inp, state, original, catalogue, lang, quote_kind, quote_ids, resolved_by)
     out.provider_error = provider_error
     return out
+
+
+async def _resolve_quote(inp: DialogueInput, state: DialogueState, catalogue: Catalogue) -> tuple[str, list[int]]:
+    """The products a quoted message points at: the delivered reference, else the quoted text
+    or photo caption ("Printed Men Trunk (blue) ₹86") matched to this chat's products by title,
+    else, for a caption, to the catalogue shortlist for the caption's title. Equal titles are
+    told apart by the caption's ₹ amount and colour."""
+    if not (inp.reply_to_id or inp.quoted_text):
+        return "none", []
+    ids = list(state.last_results) + [pid for ref in state.refs for pid in ref.p]
+    facts = await _facts(catalogue, ids)
+
+    def call(known: dict[int, ProductFacts], extra: list[int]) -> tuple[str, list[int]]:
+        titles = {pid: [x for x in (p.title_en, p.title_te) if x] for pid, p in known.items()}
+        prices = {pid: (float(p.price) if p.price is not None else None) for pid, p in known.items()}
+        colours: dict[int, list[str]] = {}
+        for pid, p in known.items():
+            names: list[str] = []
+            for v in p.variants:
+                info = COLOUR_INFO.get(v.colour_key)
+                names.append(v.colour_key)
+                if info:
+                    names.extend([info[0], info[1]])
+            colours[pid] = names
+        return resolve_quote(state, inp.reply_to_id, inp.quoted_text, titles, prices=prices, colours=colours,
+                             extra_ids=extra)
+
+    kind, qids = call(facts, [])
+    if kind in ("none", "unknown") and inp.quoted_text and is_caption(inp.quoted_text):
+        title = caption_parts(inp.quoted_text)[0].rstrip(".…").strip()
+        if title:
+            try:
+                more = await shortlist(catalogue, title, state, limit=20)
+            except Exception:  # noqa: BLE001 - a fallback lookup must never break the turn
+                more = []
+            extra = [p for p in more if p.id not in facts]
+            if extra:
+                kind, qids = call({**facts, **{p.id: p for p in extra}}, [p.id for p in extra])
+    return kind, qids
 
 
 # ---- shop questions ---------------------------------------------------------------------
@@ -946,7 +1045,7 @@ def _service_answer(text: str, state: DialogueState, lang: Language) -> Dialogue
     new = state.model_copy(deep=True)
     new.service = _merge_service(service, facts)
     new.pending = Pending(kind="service")
-    return _out(render_service(new.service, lang), "assistant", new, "service_enquiry", "rule")
+    return _with_complete_service(_out(render_service(new.service, lang), "assistant", new, "service_enquiry", "rule"))
 
 
 def _service_note(text: str, state: DialogueState, lang: Language, resolved_by: str) -> DialogueOutput:
@@ -959,7 +1058,9 @@ def _service_note(text: str, state: DialogueState, lang: Language, resolved_by: 
         facts = {"notes": [" ".join(text.split())[:80]]}
     new.service = _merge_service(service, facts)
     new.pending = Pending(kind="service")
-    return _out(render_service(new.service, lang), "assistant", new, "service_enquiry", resolved_by)
+    return _with_complete_service(
+        _out(render_service(new.service, lang), "assistant", new, "service_enquiry", resolved_by)
+    )
 
 
 # ---- pending answers ----------------------------------------------------------------------
@@ -1099,12 +1200,13 @@ async def _send_photo(pid: int, state: DialogueState, catalogue: Catalogue, lang
     if pid in _photos_sent(state):
         new.pending = Pending(kind="question", options=[p.id])
         return _out(t("photo_already_sent", lang, name=_pname(p, lang)), "assistant", new, "details", "rule",
-                    shown_product_ids=[p.id])
+                    shown_product_ids=[p.id], leads=[_interest(p)])
     img = _image(p, Filters(), lang, prefer_colour=state.selected_colour if state.selected == p.id else None)
     if img is None:
-        return _out(render_details(p, "photo", lang), "assistant", new, "details", "rule", shown_product_ids=[p.id])
+        return _out(render_details(p, "photo", lang), "assistant", new, "details", "rule", shown_product_ids=[p.id],
+                    leads=[_interest(p)])
     return _out(render_details(p, "photo", lang), "assistant", new, "details", "rule", shown_product_ids=[p.id],
-                images=[img])
+                images=[img], leads=[_interest(p, img.colour_key)])
 
 
 # ---- product in view ----------------------------------------------------------------------
@@ -1140,7 +1242,8 @@ async def _bargain(text, state, catalogue, lang, quote_kind, quote_ids) -> Dialo
     if p is None or p.archived:
         return _out(render_policy("discount", None, lang), "assistant", state, "policy", "rule")
     state.selected = p.id
-    return _out(render_bargain(p, lang), "assistant", state, "policy", "rule", shown_product_ids=[p.id])
+    return _out(render_bargain(p, lang), "assistant", state, "policy", "rule", shown_product_ids=[p.id],
+                leads=[_interest(p)])
 
 
 async def _restock(text, state, catalogue, lang, quote_kind, quote_ids) -> DialogueOutput | None:
@@ -1474,7 +1577,8 @@ def _service_handover(state: DialogueState, lang: Language, resolved_by: str) ->
     state.pending = None
     fields = service_fields(state.service, lang) if state.service else ""
     reply = t("service_handover", lang, fields=fields) if fields else t("handover", lang)
-    return _out(reply, "human", state, "owner_choice", resolved_by, handover=True)
+    lead = _service_lead(state.service)
+    return _out(reply, "human", state, "owner_choice", resolved_by, handover=True, leads=[lead] if lead else [])
 
 
 # ---- purchase ---------------------------------------------------------------------------
@@ -1522,7 +1626,7 @@ async def _purchase_start(
                                           if v.colour_key != "untagged"))
         if options:
             reply += " " + t("order_ask_colour", lang, name=_pname(p, lang), options=options)
-        return _out(reply, "assistant", state, "select", "rule", shown_product_ids=[p.id])
+        return _out(reply, "assistant", state, "select", "rule", shown_product_ids=[p.id], leads=[_interest(p)])
     if said_size and not p.available(said_size, colour):
         state.selected, state.pending = p.id, Pending(kind="owner_offer", field="size")
         if colour:
@@ -1530,7 +1634,8 @@ async def _purchase_start(
         sizes_left = fmt_sizes([s for v in p.available(None, colour) for s, _ in v.sizes])
         reply = t("availability_size_no", lang, name=_pname(p, lang), size=said_size, sizes=sizes_left)
         reply += " " + t("ask_size", lang)
-        return _out(reply, "assistant", state, "select", "rule", shown_product_ids=[p.id])
+        return _out(reply, "assistant", state, "select", "rule", shown_product_ids=[p.id],
+                    leads=[_interest(p, colour)])
     if colour:
         state.selected, state.selected_colour = p.id, colour
     known_size, known_colour = _order_choice(p, state)
@@ -1540,13 +1645,15 @@ async def _purchase_start(
     if size is None and len(sizes) > 1:
         state.selected, state.pending = p.id, Pending(kind="owner_offer", field="size")
         reply = t("order_ask_size", lang, name=_pname(p, lang), options=fmt_sizes(sizes))
-        return _out(reply, "assistant", state, "select", "rule", shown_product_ids=[p.id])
+        return _out(reply, "assistant", state, "select", "rule", shown_product_ids=[p.id],
+                    leads=[_interest(p, colour)])
     named = [c for c in colours if c != "untagged"]
     if colour is None and len(set(named)) > 1:
         state.selected, state.pending = p.id, Pending(kind="owner_offer", field="colour")
         options = ", ".join(colour_name(c, lang) for c in dict.fromkeys(named))
         reply = t("order_ask_colour", lang, name=_pname(p, lang), options=options)
-        return _out(reply, "assistant", state, "select", "rule", shown_product_ids=[p.id])
+        return _out(reply, "assistant", state, "select", "rule", shown_product_ids=[p.id],
+                    leads=[_interest(p, None, size)])
     return await _purchase_finish(state, catalogue, lang, p.id, size=size, colour=colour)
 
 
@@ -1622,7 +1729,8 @@ async def _purchase_finish(
         new.selected_colour = colour
     new.pending = None
     reply = t("order_summary", lang, item=", ".join(parts), price=amount)
-    return _out(reply, "human", new, "owner_choice", "rule", handover=True, shown_product_ids=[p.id])
+    return _out(reply, "human", new, "owner_choice", "rule", handover=True, shown_product_ids=[p.id],
+                leads=[_lead("order", p, colour=colour, size=size)])
 
 
 _CHEAPER = re.compile(
@@ -2007,7 +2115,7 @@ def _service_enquiry(
     other = _other_service_kind(inp.text, state.service.kind)
     if other:
         reply += " " + t("service_also_noted", lang, kind=t(f"service_kind_{other}", lang))
-    return _out(reply, "assistant", state, "service_enquiry", resolved_by)
+    return _with_complete_service(_out(reply, "assistant", state, "service_enquiry", resolved_by))
 
 
 def _design_said(design: str, text: str) -> bool:
@@ -2337,7 +2445,9 @@ async def _details(
             state.selected = None
             state.selected_colour = None
         state.pending = None
-    return _out(reply, "assistant", state, action.action, resolved_by, shown_product_ids=[p.id], images=images)
+    leads = [_interest(p, colour or (images[0].colour_key if images else state.selected_colour), size)] if available else []
+    return _out(reply, "assistant", state, action.action, resolved_by, shown_product_ids=[p.id], images=images,
+                leads=leads)
 
 
 async def _clarify(
@@ -2855,12 +2965,7 @@ async def _assistant_v3(
         inp = _replace(inp, text=text)
     inp = _replace(inp, text=text, stage="assistant", state=state)
 
-    quote_kind, quote_ids = "none", []
-    if inp.reply_to_id or inp.quoted_text:
-        ids = list(state.last_results) + [pid for ref in state.refs for pid in ref.p]
-        facts = await _facts(catalogue, ids)
-        titles = {pid: [x for x in (p.title_en, p.title_te) if x] for pid, p in facts.items()}
-        quote_kind, quote_ids = resolve_quote(state, inp.reply_to_id, inp.quoted_text, titles)
+    quote_kind, quote_ids = await _resolve_quote(inp, state, catalogue)
 
     gated = await _gate(inp, state, original, catalogue, lang, quote_kind, quote_ids)
     if gated is not None:
@@ -2905,6 +3010,11 @@ async def _assistant_v3(
             if len(images) < MAX_IMAGES and all(img.product_id != x.product_id for x in images):
                 images.append(img)
     handover = any(o.handover or o.stage == "human" for o in outs)
+    leads: list[dict[str, Any]] = []
+    for out in outs:
+        for lead in out.leads:
+            if lead not in leads:
+                leads.append(lead)
     result = _out(
         "\n".join(parts[:MAX_PARTS]) or t("clarify_unclear", lang),
         "human" if handover else final.stage,
@@ -2915,6 +3025,7 @@ async def _assistant_v3(
         option_product_ids=options,
         images=images,
         handover=handover,
+        leads=leads,
     )
 
     draft = (plan.draft_reply or "").strip()

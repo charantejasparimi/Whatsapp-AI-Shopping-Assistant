@@ -366,3 +366,27 @@ class WhatsAppConversation(Base):
     messages: Mapped[list] = mapped_column(JSONB, server_default=text("'[]'::jsonb"))
     seen_ids: Mapped[list] = mapped_column(JSONB, server_default=text("'[]'::jsonb"))
     context: Mapped[dict] = mapped_column(JSONB, server_default=text("'{}'::jsonb"))
+
+
+class WhatsAppRequest(Base):
+    """A customer request the assistant collected for the owner: an order handed over, interest
+    in one product (details/photo/price/sizes asked), or a tailoring/printing enquiry."""
+
+    __tablename__ = "whatsapp_requests"
+    __table_args__ = (
+        CheckConstraint("kind IN ('order', 'interest', 'service')", name="whatsapp_requests_kind_check"),
+        CheckConstraint("status IN ('new', 'done')", name="whatsapp_requests_status_check"),
+        Index("whatsapp_requests_status_idx", "status", text("created_at DESC")),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    contact_id: Mapped[int] = mapped_column(ForeignKey("whatsapp_test_contacts.id", ondelete="CASCADE"))
+    kind: Mapped[str] = mapped_column(String(20))
+    product_id: Mapped[int | None] = mapped_column(ForeignKey("models.id", ondelete="SET NULL"))
+    colour_key: Mapped[str | None] = mapped_column(String(30))
+    size_label: Mapped[str | None] = mapped_column(String(12))
+    price: Mapped[Decimal | None] = mapped_column(Numeric(10, 2))
+    note: Mapped[str | None] = mapped_column(Text)  # short English summary (service details)
+    status: Mapped[str] = mapped_column(String(12), server_default="new")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
