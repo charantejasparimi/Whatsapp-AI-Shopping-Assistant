@@ -19,6 +19,7 @@ See docs/whatsapp-agent/v2-implementation-plan.md section 4.
 """
 
 import re
+from contextvars import ContextVar
 from dataclasses import replace as _replace
 from typing import Any
 
@@ -27,8 +28,12 @@ from app.whatsapp_catalogue import (
     CATEGORY_ALIASES,
     canonical_category,
     diagnose_no_match,
+    short_item,
+    shortlist,
 )
+from app.whatsapp_checker import check_reply
 from app.whatsapp_interpreter import sanitize
+from app.whatsapp_planner import sanitize_plan
 from app.whatsapp_replies import (
     colour_name,
     has_photo,
@@ -44,6 +49,7 @@ from app.whatsapp_replies import (
     t,
 )
 from app.whatsapp_rules import (
+    _bare_media,
     bargain_request,
     both_request,
     browse_clears,
@@ -65,6 +71,7 @@ from app.whatsapp_rules import (
     number_answer,
     order_intent,
     parse_language,
+    parse_position,
     photo_yes,
     resolve_quote,
     restock_request,
@@ -81,6 +88,7 @@ from app.whatsapp_types import (
     DialogueInput,
     DialogueOutput,
     DialogueState,
+    Expect,
     FilterPatch,
     Filters,
     Interpreter,
@@ -90,8 +98,13 @@ from app.whatsapp_types import (
     NumberPatch,
     OutgoingImage,
     Pending,
+    Planner,
+    PlanOutcome,
+    PlanRequest,
     ProductFacts,
+    Reference,
     ServiceFields,
+    Step,
     TextPatch,
     TurnAction,
 )
@@ -344,7 +357,35 @@ async def _ask_model(
 # --------------------------------------------------------------------------- entry point
 
 
-async def handle_turn(inp: DialogueInput, catalogue: Catalogue, interpret: Interpreter) -> DialogueOutput:
+def _engine() -> str:
+    """WHATSAPP_ENGINE ("v3" or "v2"); v3 when unset or unreadable. Tests patch this."""
+    try:
+        from app.config import get_settings
+
+        value = str(getattr(get_settings(), "whatsapp_engine", "v3") or "v3").strip().lower()
+    except Exception:  # noqa: BLE001 - settings must never break a turn
+        value = "v3"
+    return value if value in ("v2", "v3") else "v3"
+
+
+# The v3 planner for the turn being handled (None = v2). A context variable, so the language and
+# choice stages' follow-up enquiry (which runs the assistant stage) uses the same engine.
+_PLANNER: ContextVar[Planner | None] = ContextVar("whatsapp_planner", default=None)
+
+
+async def handle_turn(
+    inp: DialogueInput, catalogue: Catalogue, interpret: Interpreter, planner: Planner | None = None
+) -> DialogueOutput:
+    """One customer turn. With `planner` and WHATSAPP_ENGINE=v3 the assistant stage uses the v3
+    planner path; otherwise (and always for idle/language/choice/human) the v2 path."""
+    token = _PLANNER.set(planner if planner is not None and _engine() == "v3" else None)
+    try:
+        return await _handle_turn(inp, catalogue, interpret)
+    finally:
+        _PLANNER.reset(token)
+
+
+async def _handle_turn(inp: DialogueInput, catalogue: Catalogue, interpret: Interpreter) -> DialogueOutput:
     if inp.stage == "idle":
         return _idle(inp)
     if inp.stage == "language":
@@ -600,9 +641,15 @@ async def _assistant(
     A pending question applies only to the very next customer message: whatever this turn
     does, the old `pending` is dropped unless this turn sets a new one."""
     carried = state.pending
-    out = await _assistant_turn(inp, state, catalogue, interpret)
+    planner = _PLANNER.get()
+    if planner is not None:
+        out = await _assistant_v3(inp, state, catalogue, interpret, planner)
+    else:
+        out = await _assistant_turn(inp, state, catalogue, interpret)
     if carried is not None and out.state.pending is carried:
         out.state.pending = None  # a branch that set nothing new keeps no stale question
+    if planner is not None:
+        _sync_expect(out)
     return out
 
 
@@ -733,7 +780,9 @@ def _shop_multi(text: str, lang: Language) -> str | None:
         return None
 
 
-def _shop_questions(text: str, original: DialogueState, lang: Language) -> DialogueOutput | None:
+def _shop_questions(
+    text: str, original: DialogueState, lang: Language, min_topics: int = 2
+) -> DialogueOutput | None:
     """'address and phone', 'timings and address', 'phone number ivvandi. aadivaram open aa?':
     answer every part. Sunday/holiday questions get the hours plus "owner confirms"."""
     if len(norm(text).split()) > 14:
@@ -741,7 +790,7 @@ def _shop_questions(text: str, original: DialogueState, lang: Language) -> Dialo
     topics = _shop_topics(text)
     asked = [tp for tp in topics if tp in ("location", "hours", "phone")]
     sunday = bool(asked) and ("sunday" in topics or sunday_question(text))
-    if not asked or (len(asked) < 2 and not sunday) or _SERVICE_ASK.search(text) and _service_kind_said(text):
+    if not asked or (len(asked) < min_topics and not sunday) or _SERVICE_ASK.search(text) and _service_kind_said(text):
         return None
     state = original.model_copy(deep=True)
     info = _shop_multi(text, lang)
@@ -1311,11 +1360,16 @@ async def _need(text: str, state: DialogueState, catalogue: Catalogue, lang: Lan
 
 
 async def _browse(
-    more: bool, clear: bool, brand: str | None, state: DialogueState, catalogue: Catalogue, lang: Language
+    more: bool, clear: bool, brand: str | None, state: DialogueState, catalogue: Catalogue, lang: Language,
+    base: Filters | None = None,
 ) -> DialogueOutput:
     """Up to three in-stock items: 'anni'/'vere' clears the filters (different clothing types
-    first), a brand keeps only the brand, 'inka/more' is the next page (skips what was shown)."""
-    f = Filters(brand=brand) if brand else (Filters() if clear else state.filters)
+    first), a brand keeps only the brand, 'inka/more' is the next page (skips what was shown).
+    `base` (v3) replaces the filters outright."""
+    if base is not None:
+        f = base
+    else:
+        f = Filters(brand=brand) if brand else (Filters() if clear else state.filters)
     seen = set(state.last_results) | {pid for r in state.refs for pid in r.p} if more else set()
     pool = [p for p in await catalogue.search(f, 30 + len(seen)) if p.id not in seen and not _excluded(p, state)]
     if not f.category:
@@ -1755,6 +1809,10 @@ async def _fallback(
     (never the selected one when another clothing type is named); a keyword search when the
     words name a type/size/colour/budget; else say so plainly."""
     text = inp.text or ""
+    if quote_kind == "unknown":
+        # They replied to a message we cannot match: never answer about another product.
+        return _out(t("reference_unknown", lang), "assistant", original.model_copy(deep=True), "clarify",
+                    "fallback", provider_error=error)
     patch = _keyword_patch(text)
     hint = detail_topic_hint(text)
     target = None
@@ -1877,31 +1935,7 @@ async def _dispatch(
     if name == "clarify":
         return await _clarify(action, state, original, catalogue, lang, resolved_by)
     if name == "service_enquiry":
-        previous = state.service
-        incoming = action.service.model_dump()
-        if previous is not None and action.service.kind and previous.kind and action.service.kind != previous.kind:
-            # printing after a tailoring enquiry is a new enquiry: never carry its size/date/count
-            for f in ("sizes", "date", "quantity", "design"):
-                if incoming.get(f) is not None and incoming[f] == getattr(previous, f):
-                    incoming[f] = None
-            previous = None
-        if incoming.get("design") and not _design_said(incoming["design"], inp.text):
-            incoming["design"] = None  # never invent a design the customer did not give
-        incoming.pop("notes", None)
-        merged = (previous or ServiceFields()).model_dump()
-        merged.update({k: v for k, v in incoming.items() if v is not None})
-        service = ServiceFields.model_validate(merged)
-        state.service = service
-        if previous is not None and service == previous and original.service is not None:
-            # Nothing new ("entha avtundi"): don't repeat the same question; offer the owner.
-            state.pending = Pending(kind="owner_offer")
-            return _out(t("service_no_new", lang), "assistant", state, name, resolved_by)
-        state.pending = Pending(kind="service")
-        reply = render_service(state.service, lang)
-        other = _other_service_kind(inp.text, state.service.kind)
-        if other:
-            reply += " " + t("service_also_noted", lang, kind=t(f"service_kind_{other}", lang))
-        return _out(reply, "assistant", state, name, resolved_by)
+        return _service_enquiry(action, inp, state, original, lang, resolved_by)
     if name == "policy":
         selected = await _named_product(inp.text, state, catalogue) if action.policy_topic == "discount" else None
         current = state.selected if state.selected is not None else (
@@ -1921,6 +1955,38 @@ async def _dispatch(
         return _out(render_policy(action.policy_topic, selected, lang), "assistant", state, name, resolved_by,
                     shown_product_ids=shown)
     return _out(t("clarify_unclear", lang), "assistant", unchanged, "clarify", resolved_by)
+
+
+def _service_enquiry(
+    action: TurnAction, inp: DialogueInput, state: DialogueState, original: DialogueState, lang: Language,
+    resolved_by: str,
+) -> DialogueOutput:
+    """Merge the service fields the customer stated into the open enquiry and ask the next one."""
+    previous = state.service
+    incoming = action.service.model_dump()
+    if previous is not None and action.service.kind and previous.kind and action.service.kind != previous.kind:
+        # printing after a tailoring enquiry is a new enquiry: never carry its size/date/count
+        for f in ("sizes", "date", "quantity", "design"):
+            if incoming.get(f) is not None and incoming[f] == getattr(previous, f):
+                incoming[f] = None
+        previous = None
+    if incoming.get("design") and not _design_said(incoming["design"], inp.text):
+        incoming["design"] = None  # never invent a design the customer did not give
+    incoming.pop("notes", None)
+    merged = (previous or ServiceFields()).model_dump()
+    merged.update({k: v for k, v in incoming.items() if v is not None})
+    service = ServiceFields.model_validate(merged)
+    state.service = service
+    if previous is not None and service == previous and original.service is not None:
+        # Nothing new ("entha avtundi"): don't repeat the same question; offer the owner.
+        state.pending = Pending(kind="owner_offer")
+        return _out(t("service_no_new", lang), "assistant", state, "service_enquiry", resolved_by)
+    state.pending = Pending(kind="service")
+    reply = render_service(state.service, lang)
+    other = _other_service_kind(inp.text, state.service.kind)
+    if other:
+        reply += " " + t("service_also_noted", lang, kind=t(f"service_kind_{other}", lang))
+    return _out(reply, "assistant", state, "service_enquiry", resolved_by)
 
 
 def _design_said(design: str, text: str) -> bool:
@@ -2270,3 +2336,559 @@ async def _clarify(
         return _out(render_clarify(reason, options, lang), "assistant", original.model_copy(deep=True), "clarify",
                     resolved_by, option_product_ids=[p.id for p in options])
     return _out(render_clarify(reason, [], lang), "assistant", original.model_copy(deep=True), "clarify", resolved_by)
+
+
+# =========================================================================== v3 planner path
+# See docs/whatsapp-agent/v3-design.md. Deterministic gate -> one planner call -> the existing
+# renderers execute each step -> the checker decides between the planner's draft and the joined
+# templates. `pending` (what the v2 renderers set) and `expect` (what the planner sees) are kept
+# in sync, so the existing answer handling keeps working.
+
+MAX_STEPS = 3
+MAX_PARTS = 3
+_OWNER_CONFIRMS = (
+    "Discounts, delivery, returns, exchange, payment, Sunday/holiday timings and anything not "
+    "listed here: the owner confirms."
+)
+
+
+def _shop_settings() -> dict[str, str]:
+    """Owner-configured shop facts (only the configured ones). Tests patch this."""
+    try:
+        from app import whatsapp_notes as notes
+    except Exception:  # noqa: BLE001
+        return {}
+    keys = {"name": "shop_name", "address": "shop_address", "hours": "shop_hours", "phone": "shop_phone",
+            "maps": "shop_maps_url"}
+    out: dict[str, str] = {}
+    for key, setting in keys.items():
+        try:
+            value = notes._setting(setting)
+        except Exception:  # noqa: BLE001
+            value = ""
+        if value:
+            out[key] = value
+    return out
+
+
+def _policies() -> dict[str, str]:
+    return {**_shop_settings(), "other": _OWNER_CONFIRMS}
+
+
+# ---- expect <-> pending -------------------------------------------------------------------
+
+
+def _expect_from_pending(state: DialogueState) -> Expect | None:
+    p = state.pending
+    if p is None:
+        return None
+    if p.kind == "question" and p.field in ("size", "colour"):
+        return Expect(kind=p.field, product_ids=list(p.options)[:3])
+    if p.kind == "question":
+        return Expect(kind="more", product_ids=list(p.options)[:1], field="details")
+    if p.kind == "reference":
+        return Expect(kind="which", product_ids=list(p.options)[:3])
+    if p.kind == "photo":
+        return Expect(kind="photo", product_ids=list(p.options)[:3])
+    if p.kind == "more":
+        return Expect(kind="more", field="browse")
+    if p.kind == "owner_offer" and p.field in ("size", "colour"):
+        ids = [state.selected] if state.selected is not None else []
+        return Expect(kind="order", product_ids=ids, field=p.field)
+    if p.kind == "owner_offer":
+        return Expect(kind="owner")
+    if p.kind == "service":
+        return Expect(kind="service_field", field=_service_missing(state.service or ServiceFields()))
+    if p.kind == "relax" and p.field:
+        return Expect(kind="more", field=f"relax:{p.field}")
+    return None
+
+
+def _pending_from_expect(e: Expect | None, state: DialogueState) -> Pending | None:
+    if e is None:
+        return None
+    ids = list(e.product_ids)[:3]
+    if e.kind in ("size", "colour"):
+        return Pending(kind="question", field=e.kind, options=ids)
+    if e.kind == "which" and ids:
+        return Pending(kind="reference", options=ids)
+    if e.kind == "photo" and ids:
+        return Pending(kind="photo", options=ids)
+    if e.kind == "more" and e.field == "details" and ids:
+        return Pending(kind="question", options=ids[:1])
+    if e.kind == "more" and (e.field or "").startswith("relax:"):
+        field = e.field.split(":", 1)[1]
+        return Pending(kind="relax", field=field) if field in FILTER_FIELDS else None  # type: ignore[arg-type]
+    if e.kind == "more":
+        return Pending(kind="more")
+    if e.kind == "order" and e.field in ("size", "colour"):
+        return Pending(kind="owner_offer", field=e.field)  # type: ignore[arg-type]
+    if e.kind == "owner":
+        return Pending(kind="owner_offer")
+    if e.kind == "service_field" and state.service is not None:
+        return Pending(kind="service")
+    return None
+
+
+def _sync_expect(out: DialogueOutput) -> None:
+    """Every v3 reply that asks something leaves `expect` (what the answer will be) behind."""
+    if out.stage != "assistant":
+        out.state.expect = None
+        return
+    out.state.expect = _expect_from_pending(out.state)
+
+
+# ---- deterministic gate -------------------------------------------------------------------
+
+
+def _plain_answer(text: str) -> bool:
+    """yes / no / ok / a bare size, colour or position: answerable without the planner."""
+    if is_affirmative(text) or is_negative(text) or is_acknowledgement(text) or photo_yes(text):
+        return True
+    words = norm(text).split()
+    if not words or len(words) > 3:
+        return False
+    # Every word must be the value itself (or filler): "M", "blue", "2nd", "M size andi".
+    # "teal M teesukuntanu" is an order, not a bare answer: the planner reads it.
+    return all(w in _ANSWER_FILLER or size_in(w) or colour_in(w) or parse_position(w) for w in words)
+
+
+_ANSWER_FILLER = frozenset({"size", "saiju", "colour", "color", "rangu", "andi", "ok", "okay", "sare", "lo", "one",
+                            "number", "no", "please", "pls", "kavali", "kaavali", "want", "సైజు", "రంగు", "అండి", "కావాలి"})
+
+
+async def _expect_answer(
+    inp: DialogueInput, state: DialogueState, original: DialogueState, catalogue: Catalogue, lang: Language,
+    quote_kind: str, quote_ids: list[int],
+) -> DialogueOutput | None:
+    """A plain answer to our last question (`expect`, mirrored in `pending`)."""
+    text = inp.text or ""
+    if state.pending is None and state.expect is not None:
+        state.pending = _pending_from_expect(state.expect, state)
+    pending = state.pending
+    if pending is None:
+        return None
+    yes = is_affirmative(text) or is_acknowledgement(text)
+    if _service_open(state):
+        if yes:
+            return _service_handover(state.model_copy(deep=True), lang, "rule")
+        if is_negative(text):
+            new = state.model_copy(deep=True)
+            new.pending = None
+            return _out(t("ack", lang), "assistant", new, "thanks", "rule")
+        return None  # sizes, counts, dates: the planner fills the service fields
+    out = await _pending_answer(inp, state, catalogue, lang)
+    if out is not None:
+        return out
+    if pending.kind == "owner_offer":
+        if yes:
+            return _handover(original.model_copy(deep=True), lang)
+        if is_negative(text):
+            return _out(t("ack", lang), "assistant", original.model_copy(deep=True), "thanks", "rule")
+        return None
+    if pending.kind == "relax" and pending.field and (yes or is_negative(text)):
+        if is_negative(text):
+            return _out(t("ack", lang), "assistant", original.model_copy(deep=True), "thanks", "rule")
+        patch = FilterPatch()
+        setattr(patch, pending.field,
+                NumberPatch(op="clear") if pending.field == "budget" else TextPatch(op="clear"))
+        return await _search(TurnAction(action="refine", filters=patch), inp, state, original, catalogue, lang, "rule")
+    if is_negative(text):
+        return _out(t("ack", lang), "assistant", original.model_copy(deep=True), "thanks", "rule")
+    position = parse_position(text)
+    if position is not None and pending.kind in ("reference", "question") and (pending.options or state.last_results):
+        return await _reference(TurnAction(action="select", reference=Reference(kind="position", position=position)),
+                                inp, state, original, catalogue, lang, quote_kind, quote_ids, "rule")
+    size, colour = size_in(text), colour_in(text)
+    if colour == "untagged":
+        colour = None
+    if (size or colour) and pending.kind == "question" and len(norm(text).split()) <= 3:
+        patch = FilterPatch()
+        if size:
+            patch.size = TextPatch(op="set", value=size)
+        if colour:
+            patch.colour = TextPatch(op="set", value=colour)
+        ids = list(pending.options)
+        if len(ids) == 1 and pending.field is None:
+            state.filters = apply_patch(state.filters, patch, False)
+            return await _details(ids[0], TurnAction(action="details", detail_topic="availability", filters=patch),
+                                  inp, state, catalogue, lang, "rule")
+        return await _search(TurnAction(action="refine", filters=patch), inp, state, original, catalogue, lang, "rule")
+    return None
+
+
+async def _gate(
+    inp: DialogueInput, state: DialogueState, original: DialogueState, catalogue: Catalogue, lang: Language,
+    quote_kind: str, quote_ids: list[int],
+) -> DialogueOutput | None:
+    """Whole-message cases that never need the planner."""
+    text = inp.text or ""
+    unchanged = original.model_copy(deep=True)
+    if _bare_media(text):
+        kind = media_kind(text)
+        return _out(t(f"media_{kind}" if kind else "clarify_unclear", lang), "assistant", unchanged,
+                    "unsupported_media", "rule")
+    if is_owner_request(text):
+        if state.service is not None:
+            return _service_handover(unchanged, lang, "rule")
+        return _handover(unchanged, lang)
+    switched = parse_language(text, "assistant")
+    if switched:
+        unchanged.language = switched
+        return _out(t("language_switched", switched), "assistant", unchanged, "language_choice", "rule")
+    kind = greeting_or_thanks(text)
+    if kind == "greeting":
+        return _out(t("greeting_active", lang), "assistant", unchanged, "greeting", "rule")
+    if kind == "thanks":
+        return _out(t("thanks", lang), "assistant", unchanged, "thanks", "rule")
+    info = _shop_questions(text, original, lang, min_topics=1) if _pure_shop_question(text) else None
+    if info is not None:
+        return info
+    phone = _phone_answer(text, lang)
+    if phone:
+        return _out(phone, "assistant", unchanged, "policy", "rule")
+    if _asks_for_number(text):
+        return _handover(unchanged, lang)
+    if (state.pending or state.expect) and _plain_answer(text):
+        out = await _expect_answer(inp, state, original, catalogue, lang, quote_kind, quote_ids)
+        if out is not None:
+            return out
+    if not (state.pending or state.expect) and is_acknowledgement(text):
+        return _out(t("ack", lang), "assistant", unchanged, "thanks", "rule")
+    return None
+
+
+def _pure_shop_question(text: str) -> bool:
+    """Only shop questions (address/hours/phone/Sunday): no clothing, size or budget words."""
+    return bool(_shop_topics(text)) and not _categories_in(text) and not size_in(text) and not budget_in(text) \
+        and len(norm(text).split()) <= 14
+
+
+# ---- planner request ----------------------------------------------------------------------
+
+
+async def _plan_request(
+    inp: DialogueInput, state: DialogueState, catalogue: Catalogue, lang: Language, quote_ids: list[int],
+    shortlist: list[ProductFacts],
+) -> PlanRequest:
+    facts = await _facts(catalogue, [*state.last_results, *([state.selected] if state.selected else [])])
+    last = [
+        {"position": n, "id": pid, "label": label(facts[pid], lang) if pid in facts else ""}
+        for n, pid in enumerate(state.last_results, 1)
+    ]
+    selected = None
+    if state.selected is not None:
+        sp = facts.get(state.selected)
+        selected = {"id": state.selected, "label": label(sp, lang) if sp else ""}
+    quoted = None
+    if inp.quoted_text or inp.reply_to_id:
+        quoted = {"text": (inp.quoted_text or "")[:300], "resolved_ids": list(quote_ids or [])}
+    expect = state.expect or _expect_from_pending(state)
+    return PlanRequest(
+        language=lang,
+        stage="assistant",
+        expect=expect.model_dump() if expect else None,
+        filters=state.filters.model_dump(exclude_none=True),
+        last_results=last,
+        selected=selected,
+        quoted=quoted,
+        forwarded=inp.is_forwarded,
+        recent=list(inp.history[-MAX_HISTORY:]),
+        shortlist=[short_item(p, lang) for p in shortlist],
+        policies=_policies(),
+        message=inp.text or "",
+    )
+
+
+async def _call_planner(planner: Planner, req: PlanRequest) -> PlanOutcome:
+    try:
+        outcome = await planner(req)
+    except Exception:  # noqa: BLE001 - a planner must never raise; treat it as a provider failure
+        return PlanOutcome(plan=None, error="provider")
+    if outcome.plan is not None:
+        try:
+            outcome.plan = sanitize_plan(outcome.plan, req)  # idempotent; guards injected planners
+        except Exception:  # noqa: BLE001
+            return PlanOutcome(plan=None, error="schema", latency_ms=outcome.latency_ms)
+    return outcome
+
+
+# ---- step execution -----------------------------------------------------------------------
+
+
+def _sets_only(p: FilterPatch) -> FilterPatch:
+    out = FilterPatch()
+    for f in FILTER_FIELDS:
+        if getattr(p, f).op == "set":
+            setattr(out, f, getattr(p, f))
+    return out
+
+
+def _step_size_colour(step: Step) -> tuple[str | None, str | None]:
+    size = step.filters.size.value if step.filters.size.op == "set" else None
+    colour = step.filters.colour.value if step.filters.colour.op == "set" else None
+    if colour is not None and colour not in COLOUR_INFO:
+        colour = None
+    return size, colour
+
+
+async def _policy_step(topics: list[str], text: str, state: DialogueState, catalogue: Catalogue,
+                       lang: Language) -> DialogueOutput:
+    """Configured shop facts for location/hours (every one the text asks, phone included);
+    a discount question states the listed price of the product in view; the rest: owner offer."""
+    topics = list(dict.fromkeys(topics or ["other"]))
+    parts: list[str] = []
+    unknown: list[str] = []
+    shown: list[int] = []
+    info = _shop_multi(text, lang) if any(tp in ("location", "hours") for tp in topics) else None
+    if info:
+        parts.append(info)
+    owner_offer = False
+    for tp in topics:
+        if tp in ("location", "hours"):
+            if info:
+                continue
+            x = _shop_info(tp, lang)
+            if x:
+                parts.append(x)
+            else:
+                unknown.append(tp)
+        elif tp == "discount":
+            current = state.selected if state.selected is not None else (
+                state.last_results[0] if len(state.last_results) == 1 else None)
+            p = (await _facts(catalogue, [current])).get(current) if current is not None else None
+            if p is not None and p.price is not None and not p.archived:
+                parts.append(render_bargain(p, lang))
+                shown, owner_offer = [p.id], True
+            else:
+                unknown.append(tp)
+        else:
+            unknown.append(tp)
+    if unknown:
+        names = [t(f"topic_{tp}", lang) for tp in unknown]
+        joined = names[0] if len(names) == 1 else ", ".join(names[:-1]) + f" {t('and_word', lang)} " + names[-1]
+        parts.append(t("policy_unknown", lang, topic=joined))
+        owner_offer = True
+    state.pending = Pending(kind="owner_offer") if owner_offer else None
+    return _out("\n".join(parts), "assistant", state, "policy", "model", shown_product_ids=shown)
+
+
+async def _cheapest_step(step: Step, state: DialogueState, catalogue: Catalogue, lang: Language) -> DialogueOutput:
+    """The cheapest in-stock product among the named ids, else the shown results, else the
+    current search."""
+    ids = step.product_ids if len(step.product_ids) >= 2 else list(state.last_results)
+    pool = await _options(catalogue, ids) if ids else await catalogue.search(
+        apply_patch(state.filters, _sets_only(step.filters), False), 10)
+    cands = [p for p in pool if p.price is not None and not p.archived and p.available()]
+    if not cands:
+        return _out(render_clarify("missing_item", [], lang), "assistant", state, "clarify", "model")
+    p = min(cands, key=lambda x: x.price)
+    state.selected, state.selected_colour, state.pending = p.id, _single_colour(p, Filters()), None
+    return _out(t("cheapest_of_shown", lang, name=_pname(p, lang), price=price(p)), "assistant", state,
+                "details", "model", shown_product_ids=[p.id])
+
+
+async def _run_step(
+    step: Step, inp: DialogueInput, state: DialogueState, catalogue: Catalogue, lang: Language,
+    quote_kind: str, quote_ids: list[int], expect_before: Expect | None,
+) -> list[DialogueOutput]:
+    """Execute one planner step with the existing renderers. `state` is this turn's working
+    copy; each output carries the state after the step."""
+    a = step.action
+    original = state.model_copy(deep=True)
+    original.pending = None
+    unchanged = original.model_copy(deep=True)
+    rb = "model"
+    if a == "search":
+        action = TurnAction(action="search", filters=step.filters, new_request=step.new_request)
+        return [await _search(action, inp, state, original, catalogue, lang, rb)]
+    if a == "browse":
+        base = apply_patch(Filters(), _sets_only(step.filters), True)
+        more = expect_before is not None and expect_before.kind == "more" and expect_before.field == "browse"
+        return [await _browse(more, True, None, state, catalogue, lang, base=base)]
+    if a in ("details", "photo"):
+        topic = "photo" if a == "photo" else (step.detail_topic or "general")
+        action = TurnAction(action="details", detail_topic=topic, filters=step.filters)
+        if step.product_ids:
+            outs = []
+            for pid in step.product_ids[:2]:
+                out = await _details(pid, action, inp, state, catalogue, lang, rb)
+                state = out.state.model_copy(deep=True)
+                outs.append(out)
+            return outs
+        action.reference = Reference(kind="this")
+        return [await _reference(action, inp, state, original, catalogue, lang, quote_kind, quote_ids, rb)]
+    if a == "order":
+        size, colour = _step_size_colour(step)
+        ids = list(step.product_ids)
+        if len(ids) > 1:
+            fits = [p.id for p in await _options(catalogue, ids) if p.available(size, colour)]
+            ids = fits if len(fits) == 1 else ids
+        if len(ids) > 1:
+            return [await _clarify_reference(ids[:3], state, catalogue, lang, rb)]
+        if ids:
+            out = await _purchase_start(state, catalogue, lang, "single", ids, size=size, colour=colour)
+        else:
+            out = await _purchase_start(state, catalogue, lang, quote_kind, quote_ids, size=size, colour=colour)
+        if out is None:
+            return [_out(render_clarify("missing_item", [], lang), "assistant", unchanged, "clarify", rb)]
+        return [out]
+    if a == "compare":
+        ids = step.product_ids if len(step.product_ids) >= 2 else list(state.last_results)
+        found = await _options(catalogue, ids[:2])
+        if len(found) < 2:
+            return [_out(render_clarify("missing_item", found, lang), "assistant", unchanged, "clarify", rb)]
+        return [_compare_two(found[0], found[1], inp.text or "", state, lang)]
+    if a == "cheapest":
+        return [await _cheapest_step(step, state, catalogue, lang)]
+    if a == "service":
+        action = TurnAction(action="service_enquiry", service=step.service)
+        if step.service == ServiceFields() and _service_open(state):
+            return [_service_note(inp.text or "", state, lang, rb)]
+        return [_service_enquiry(action, inp, state, original, lang, rb)]
+    if a == "policy":
+        return [await _policy_step(list(step.policy_topics), inp.text or "", state, catalogue, lang)]
+    if a == "owner":
+        if state.service is not None:
+            return [_service_handover(unchanged, lang, rb)]
+        return [_handover(unchanged, lang, rb)]
+    if a == "language" and step.language:
+        unchanged.language = step.language
+        return [_out(t("language_switched", step.language), "assistant", unchanged, "language_choice", rb)]
+    if a == "greeting":
+        return [_out(t("greeting_active", lang), "assistant", unchanged, "greeting", rb)]
+    if a == "thanks":
+        return [_out(t("thanks", lang), "assistant", unchanged, "thanks", rb)]
+    if a == "ack":
+        return [_out(t("ack", lang), "assistant", unchanged, "thanks", rb)]
+    if a == "unrelated":
+        return [_out(t("unrelated", lang), "assistant", unchanged, "unrelated", rb)]
+    if a == "answer_expect" and expect_before is not None:
+        if expect_before.kind == "service_field" and state.service is not None:
+            return [_service_note(step.value or inp.text or "", state, lang, rb)]
+        said = step.value or {"yes": "haa", "no": "vaddu"}.get(step.answer or "", "")
+        if said:
+            state.expect = expect_before
+            out = await _expect_answer(_replace(inp, text=said), state, original, catalogue, lang, quote_kind,
+                                       quote_ids)
+            if out is not None:
+                return [out]
+    return [_out(render_clarify("unclear", [], lang), "assistant", unchanged, "clarify", rb)]
+
+
+def _asks(reply: str) -> bool:
+    return "?" in reply or "？" in reply
+
+
+def _infer_expect(steps: list[Step], state: DialogueState) -> Expect | None:
+    """What a drafted reply most likely asks when the templates asked nothing: shown results
+    without a size -> the size; one product in view with a photo -> the photo."""
+    if any(s.action in ("search", "browse") for s in steps) and state.last_results and not state.filters.size:
+        return Expect(kind="size", product_ids=list(state.last_results)[:3])
+    return None
+
+
+# ---- the v3 assistant turn ----------------------------------------------------------------
+
+
+async def _assistant_v3(
+    inp: DialogueInput, state: DialogueState, catalogue: Catalogue, interpret: Interpreter, planner: Planner
+) -> DialogueOutput:
+    original = state.model_copy(deep=True)
+    original.pending = None
+    text = inp.text or ""
+    lang = _lang(state, text)
+
+    split = split_language(text) if parse_language(text, "assistant") is None else None
+    if split is not None:
+        lang, text = split
+        state.language = original.language = lang
+        inp = _replace(inp, text=text)
+    inp = _replace(inp, text=text, stage="assistant", state=state)
+
+    quote_kind, quote_ids = "none", []
+    if inp.reply_to_id or inp.quoted_text:
+        ids = list(state.last_results) + [pid for ref in state.refs for pid in ref.p]
+        facts = await _facts(catalogue, ids)
+        titles = {pid: [x for x in (p.title_en, p.title_te) if x] for pid, p in facts.items()}
+        quote_kind, quote_ids = resolve_quote(state, inp.reply_to_id, inp.quoted_text, titles)
+
+    gated = await _gate(inp, state, original, catalogue, lang, quote_kind, quote_ids)
+    if gated is not None:
+        return gated
+
+    shortlisted = await shortlist(catalogue, text, state)
+    req = await _plan_request(inp, state, catalogue, lang, quote_ids, shortlisted)
+    outcome = await _call_planner(planner, req)
+    if outcome.plan is None:
+        # Both AIs are down: the high-confidence keyword fallback, else an honest "try again".
+        if _service_open(state) and not _shopping_switch(text):
+            out = _service_note(text, state, lang, "fallback")
+        else:
+            out = await _fallback(inp, original, catalogue, lang, quote_kind, quote_ids, outcome.error)
+        out.provider_error = outcome.error
+        return out
+
+    expect_before = state.expect or _expect_from_pending(state)
+    plan = outcome.plan
+    steps = list(plan.steps)[:MAX_STEPS]
+    outs: list[DialogueOutput] = []
+    work = state
+    for step in steps:
+        step_lang = work.language or lang
+        for out in await _run_step(step, inp, work, catalogue, step_lang, quote_kind, quote_ids, expect_before):
+            outs.append(out)
+            work = out.state.model_copy(deep=True)
+        if outs and (outs[-1].handover or outs[-1].stage == "human"):
+            break  # the chat now belongs to the owner: nothing after the handover
+    final = outs[-1]
+    lang = final.state.language or lang
+
+    parts: list[str] = []
+    for out in outs:
+        if out.reply and out.reply not in parts:
+            parts.append(out.reply)
+    shown = list(dict.fromkeys(i for out in outs for i in out.shown_product_ids))
+    options = list(dict.fromkeys(i for out in outs for i in out.option_product_ids))
+    images: list[OutgoingImage] = []
+    for out in outs:
+        for img in out.images:
+            if len(images) < MAX_IMAGES and all(img.product_id != x.product_id for x in images):
+                images.append(img)
+    handover = any(o.handover or o.stage == "human" for o in outs)
+    result = _out(
+        "\n".join(parts[:MAX_PARTS]) or t("clarify_unclear", lang),
+        "human" if handover else final.stage,
+        final.state,
+        outs[0].action,
+        "model",
+        shown_product_ids=shown,
+        option_product_ids=options,
+        images=images,
+        handover=handover,
+    )
+
+    draft = (plan.draft_reply or "").strip()
+    if draft and not handover:
+        ids = list(dict.fromkeys([*shown, *options, *(i for s in steps for i in s.product_ids)]))
+        used = await _options(catalogue, ids)
+        titles = {x for p in [*shortlisted, *used] for x in (p.title_en, p.title_te) if x}
+        try:
+            check = check_reply(
+                draft, lang, used, catalogue_titles=titles, budget=final.state.filters.budget,
+                shop_facts=_shop_settings(), customer_text=text,
+            )
+        except Exception:  # noqa: BLE001 - a checker bug must never send an unchecked draft
+            check = None
+        if check is not None and check.ok:
+            result.reply = draft
+            result.draft_used = True
+            if not _asks(draft):
+                # The template's question was not sent: never resolve a later "haa" against it.
+                final.state.pending = None
+            elif final.state.pending is None:
+                inferred = _infer_expect(steps, final.state)
+                final.state.pending = _pending_from_expect(inferred, final.state)
+        else:
+            result.draft_problems = list(check.problems) if check is not None else ["checker_error"]
+    return result

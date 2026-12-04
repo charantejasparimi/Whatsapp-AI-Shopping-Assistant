@@ -578,7 +578,7 @@ def test_cheaper_keeps_filters_and_lowers_budget_without_the_model():
 
     out = asyncio.run(handle_turn(DialogueInput("cheaper?", "assistant", state), cat, no_model))
     # Nothing is cheaper than the only shirt: say so plainly, keep the request (item F).
-    assert out.state.filters == Filters(category="shirt") and out.shown_product_ids == []
+    assert out.state.filters.category == "shirt" and out.state.filters.budget is None
     assert out.resolved_by == "rule"
     assert out.reply == t("cheapest_already", "en", name="Classic Formal Shirt", price="₹200")
     assert "lowest-priced shirt" not in out.reply

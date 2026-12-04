@@ -210,6 +210,7 @@ def fake_turn(monkeypatch):
         return DialogueOutput(reply="ok", stage="assistant", state=state, action="search", resolved_by="rule")
 
     monkeypatch.setattr(agent.dialogue, "handle_turn", turn)
+    monkeypatch.setattr(agent, "planner", None)  # never the real v3 planner (no AI calls)
     monkeypatch.setattr(agent, "SqlCatalogue", lambda db: None)
     return calls
 

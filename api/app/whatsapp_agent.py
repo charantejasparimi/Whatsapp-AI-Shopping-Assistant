@@ -34,6 +34,7 @@ from app.whatsapp import _private, owner_access
 from app.whatsapp_catalogue import FixtureCatalogue, SqlCatalogue, readiness
 from app.whatsapp_contacts import normalize_phone
 from app.whatsapp_interpreter import groq_interpret
+from app.whatsapp_planner import plan_turn
 from app.whatsapp_types import (
     DialogueInput,
     DialogueOutput,
@@ -43,6 +44,21 @@ from app.whatsapp_types import (
     Stage,
     load_state,
 )
+
+# v3 planner used for the assistant stage when WHATSAPP_ENGINE=v3 (tests monkeypatch this;
+# None means the v2 interpreter path).
+planner = plan_turn
+
+
+def planner_kwargs() -> dict:
+    """{"planner": planner} when the v3 engine is selected, else {} (v2)."""
+    try:
+        engine = str(getattr(get_settings(), "whatsapp_engine", "v3") or "v3").strip().lower()
+    except Exception:  # noqa: BLE001 - settings must never break a turn
+        engine = "v3"
+    if engine == "v2" or planner is None:
+        return {}
+    return {"planner": planner}
 
 owner = APIRouter(
     prefix="/whatsapp/agent",
@@ -573,7 +589,7 @@ async def event(body: Event, db: Db):
     # Release locks while the turn runs so owner intervention can cancel.
     await db.commit()
     try:
-        out = await dialogue.handle_turn(inp, SqlCatalogue(db), groq_interpret)
+        out = await dialogue.handle_turn(inp, SqlCatalogue(db), groq_interpret, **planner_kwargs())
     except Exception as exc:  # noqa: BLE001
         # Never send a half-turn; the bridge stays silent. Log the type only, never content.
         logger.warning("WhatsApp dialogue turn failed: %s", type(exc).__name__)
@@ -847,6 +863,8 @@ async def simulate(body: SimulateIn, response: Response):
             "provider_error": None,
             "shown_product_ids": [],
             "handover": False,
+            "draft_used": False,
+            "draft_problems": [],
         }
     inp = DialogueInput(
         text=body.text,
@@ -862,11 +880,11 @@ async def simulate(body: SimulateIn, response: Response):
         if shop:
             async with get_sessionmaker()() as db:
                 try:
-                    out = await dialogue.handle_turn(inp, SqlCatalogue(db), groq_interpret)
+                    out = await dialogue.handle_turn(inp, SqlCatalogue(db), groq_interpret, **planner_kwargs())
                 finally:
                     await db.rollback()  # read-only
         else:
-            out = await dialogue.handle_turn(inp, synthetic_catalogue(), groq_interpret)
+            out = await dialogue.handle_turn(inp, synthetic_catalogue(), groq_interpret, **planner_kwargs())
     messages.append(incoming)
     shown = out.shown_product_ids[:3]
     colour = shown_colour(out)
@@ -933,4 +951,6 @@ async def simulate(body: SimulateIn, response: Response):
         "provider_error": out.provider_error,
         "shown_product_ids": shown,
         "handover": handover,
+        "draft_used": bool(getattr(out, "draft_used", False)),
+        "draft_problems": list(getattr(out, "draft_problems", []) or []),
     }

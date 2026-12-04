@@ -266,6 +266,8 @@ class DialogueOutput:
     images: list[OutgoingImage] = field(default_factory=list)
     handover: bool = False
     provider_error: str | None = None
+    draft_used: bool = False  # v3: the planner's checked draft was sent instead of the templates
+    draft_problems: list[str] = field(default_factory=list)  # v3: why the checker rejected the draft
 
 
 @dataclass

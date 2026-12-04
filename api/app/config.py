@@ -41,6 +41,9 @@ class Settings(BaseSettings):
     ai_primary: str = "isoquant"  # "isoquant" (paid) or "groq" (free tier, ~8k tokens/min)
     fallback_ai_url: str = "https://api.isoquant.ai/v1/chat/completions"
     fallback_ai_model: str = "deepseek-v4.1-flash-1017-fast"
+    # WhatsApp assistant engine: "v3" (one planner call + checked draft) or "v2" (interpreter
+    # + templates). See docs/whatsapp-agent/v3-design.md. Env: WHATSAPP_ENGINE.
+    whatsapp_engine: str = "v3"
 
     # Shop name printed on downloads (stock list, catalogue, orders list). Empty = no name line.
     shop_name: str = ""

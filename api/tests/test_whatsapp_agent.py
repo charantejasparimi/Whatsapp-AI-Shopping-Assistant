@@ -319,6 +319,7 @@ def sim(monkeypatch):
 
     monkeypatch.setattr(agent, "get_sessionmaker", no_db)
     monkeypatch.setattr(agent, "groq_interpret", no_model)
+    monkeypatch.setattr(agent, "planner", None)  # never the real v3 planner (no AI calls)
     monkeypatch.setattr(agent.dialogue, "handle_turn", fake_turn)
     monkeypatch.setattr(agent.dialogue, "record_delivery", fake_record)
     app = FastAPI()

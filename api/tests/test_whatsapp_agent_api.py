@@ -40,6 +40,7 @@ def test_session_flow_and_history_are_bounded(monkeypatch):
         return await real_turn(inp, catalogue, no_model)
 
     monkeypatch.setattr(agent.dialogue, "handle_turn", fake_turn)
+    monkeypatch.setattr(agent, "planner", None)  # never the real v3 planner (no AI calls)
     config = get_settings()
     assert config.whatsapp_bridge_secret
     headers = {"Authorization": "Bearer " + config.whatsapp_bridge_secret}

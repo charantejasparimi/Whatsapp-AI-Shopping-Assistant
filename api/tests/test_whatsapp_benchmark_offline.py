@@ -18,7 +18,8 @@ pytestmark = pytest.mark.skipif(
 
 @pytest.fixture(scope="module")
 def result():
-    return asyncio.run(run_benchmark(DEFAULT_FIXTURES, label="pytest offline gate"))
+    # Scripted interpreter actions drive the v2 path only; v3 is measured live (--live-ai / --ai-off).
+    return asyncio.run(run_benchmark(DEFAULT_FIXTURES, label="pytest offline gate", engine_version="v2"))
 
 
 def test_runs_the_dialogue_engine_on_corpus_2(result):

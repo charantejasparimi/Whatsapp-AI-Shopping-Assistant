@@ -1754,7 +1754,7 @@
     },
     {
       "id": "onboarding-telugu-preserved-enquiry",
-      "description": "A first message carrying an enquiry is kept through onboarding and answered after choosing the assistant.",
+      "description": "A first message carrying an enquiry is kept through onboarding and answered after choosing the assistant.. The saved enquiry is answered as soon as the language is chosen (no 1/2 menu for a customer who already said what they want).",
       "stage": "idle",
       "turns": [
         {
@@ -1768,14 +1768,19 @@
         {
           "text": "తెలుగు",
           "expect": {
-            "stage": "choice",
+            "stage": "assistant",
             "language": "te",
             "reply_language": "te",
-            "products": []
-          }
-        },
-        {
-          "text": "1",
+            "products": [
+              1
+            ],
+            "filters": {
+              "category": "hoodie",
+              "size": "XL",
+              "colour": "blue"
+            },
+            "handover": false
+          },
           "actions": [
             {
               "action": "search",
@@ -1795,26 +1800,13 @@
                 }
               }
             }
-          ],
-          "expect": {
-            "stage": "assistant",
-            "language": "te",
-            "reply_language": "te",
-            "products": [
-              1
-            ],
-            "filters": {
-              "category": "hoodie",
-              "size": "XL",
-              "colour": "blue"
-            }
-          }
+          ]
         }
       ]
     },
     {
       "id": "onboarding-english-preserved-enquiry",
-      "description": "Greeting plus enquiry in English; '2' in the language stage means English; '1' answers the kept enquiry.",
+      "description": "Greeting plus enquiry in English. The saved enquiry is answered as soon as the language is chosen (no 1/2 menu for a customer who already said what they want).",
       "stage": "idle",
       "turns": [
         {
@@ -1828,15 +1820,17 @@
         {
           "text": "2",
           "expect": {
-            "stage": "choice",
-            "language": "en",
+            "stage": "assistant",
             "reply_language": "en",
-            "handover": false,
-            "products": []
-          }
-        },
-        {
-          "text": "1",
+            "products": [
+              3
+            ],
+            "contains": [
+              "650"
+            ],
+            "language": "en",
+            "handover": false
+          },
           "actions": [
             {
               "action": "search",
@@ -1856,17 +1850,7 @@
                 }
               }
             }
-          ],
-          "expect": {
-            "stage": "assistant",
-            "reply_language": "en",
-            "products": [
-              3
-            ],
-            "contains": [
-              "650"
-            ]
-          }
+          ]
         }
       ]
     },
