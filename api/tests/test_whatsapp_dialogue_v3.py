@@ -363,3 +363,12 @@ def test_search_draft_cannot_name_products_the_search_excluded():
     out = turn("Anything under 300 for men?", DialogueState(language="en"), planner)
     assert not out.draft_used
     assert 8 not in out.shown_product_ids
+
+
+def test_waist_size_after_a_list_is_a_size_not_item_32():
+    """'32' after 'Which size do you need?' crashed (position 32). It must be read as waist 32."""
+    from app.whatsapp_types import Pending
+
+    state = DialogueState(language="en", last_results=[1, 2, 3], pending=Pending(kind="question", field="size", options=[1, 2, 3]))
+    out = turn("32", state, Plans(plan(step("search", size="32"))))
+    assert out.reply  # no crash

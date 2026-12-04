@@ -2517,6 +2517,8 @@ async def _expect_answer(
     if is_negative(text):
         return _out(t("ack", lang), "assistant", original.model_copy(deep=True), "thanks", "rule")
     position = parse_position(text)
+    if position is not None and (position > 3 or size_in(text)):
+        position = None  # "32" is a waist size, not item 32 in a list of three
     if position is not None and pending.kind in ("reference", "question") and (pending.options or state.last_results):
         return await _reference(TurnAction(action="select", reference=Reference(kind="position", position=position)),
                                 inp, state, original, catalogue, lang, quote_kind, quote_ids, "rule")
@@ -2811,7 +2813,7 @@ async def _run_step(
             # ("the first one") is a choice, not consent.
             said = ""
             position = parse_position(text)
-            if position is not None and state.last_results:
+            if position is not None and 1 <= position <= 3 and not size_in(text) and state.last_results:
                 return [await _reference(TurnAction(action="select", reference=Reference(kind="position", position=position)),
                                          inp, state, original, catalogue, lang, quote_kind, quote_ids, rb)]
         if said:
