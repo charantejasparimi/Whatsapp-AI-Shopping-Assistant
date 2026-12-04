@@ -545,3 +545,156 @@ async def readiness(db: AsyncSession, limit: int = 50) -> list[dict[str, Any]]:
             if len(out) >= limit:
                 break
     return out
+
+
+# --- v3 planner shortlist -------------------------------------------------------------------
+# See docs/whatsapp-agent/v3-design.md: the planner sees at most `limit` real, in-stock products.
+
+from app.whatsapp_types import ShortItem  # noqa: E402  (v3 section kept self-contained)
+
+SHORTLIST_CONTEXT = 5  # at most this many already-shown products come first
+_SIZE_WORD = re.compile(r"^(?:xxs|xs|s|m|l|xl|xxl|xxxl|[2-6]xl|2[4-9]|3[0-9]|4[0-8])$")
+_SPLIT = re.compile(r"[\s,.!?;:/()\[\]{}\"'+*&|<>=~`@#$%^]+")
+# Latin words never tried as a brand name (besides _NO_FUZZ, categories and colours).
+_NOT_BRAND: frozenset[str] = frozenset(
+    {
+        "the", "and", "for", "any", "all", "you", "your", "have", "has", "show", "one", "ones", "which",
+        "what", "this", "that", "with", "from", "under", "below", "above", "cheap", "cheaper", "cheapest",
+        "best", "new", "more", "less", "only", "also", "please", "pls", "plz", "sir", "andi",
+        "anna", "akka", "bro", "boss", "anni", "andhi", "ivi", "idi", "adi", "avi", "lo", "lopu",
+        "kosam", "ki", "ga", "naa", "maa", "mee", "dhi", "rate", "rs", "rupees", "teesukuntanu",
+        "teskunta", "kontanu", "konta", "kavalandi", "unnaya", "unnava", "petti", "batalu", "battalu",
+        "dress", "clothes", "bata", "want", "need", "give", "send", "buy", "take", "size",
+    }
+)
+
+
+def _in_stock_real(p: ProductFacts) -> bool:
+    return not p.archived and not is_placeholder_title(p.title_en) and bool(p.available())
+
+
+def _text_words(text: str) -> list[str]:
+    return [w for w in _SPLIT.split(_norm(text or "")) if w and w != "-"]
+
+
+def _bigrams(words: list[str]) -> list[str]:
+    return [f"{a} {b}" for a, b in zip(words, words[1:])]
+
+
+def _text_categories(words: list[str], text: str) -> list[str]:
+    out: list[str] = []
+    for term in [*_bigrams(words), *words]:
+        canon = canonical_category(term)
+        if canon and canon not in out:
+            out.append(canon)
+    for canon in sorted(categories_for_need(text)):
+        if canon not in out:
+            out.append(canon)
+    return out
+
+
+def _text_colour(words: list[str]) -> str | None:
+    from app.whatsapp_interpreter import palette_colour  # local: the interpreter imports this module
+
+    for term in [*_bigrams(words), *words]:
+        key = palette_colour(term)
+        if key:
+            return key
+    return None
+
+
+def _text_size(words: list[str]) -> str | None:
+    for w in words:
+        if _SIZE_WORD.match(w):
+            return normalize_size(w)
+    return None
+
+
+def _brand_words(words: list[str], categories: list[str], colour: str | None) -> list[str]:
+    from app.whatsapp_interpreter import palette_colour
+
+    out: list[str] = []
+    for w in words:
+        if not (w.isascii() and w.isalpha() and len(w) >= 3) or w in _NO_FUZZ or w in _NOT_BRAND:
+            continue
+        if _SIZE_WORD.match(w) or canonical_category(w) or palette_colour(w) or w in NEED_ALIASES:
+            continue
+        if w not in out:
+            out.append(w)
+    return out[:2]  # at most two extra brand queries per turn
+
+
+def _brand_hit(p: ProductFacts, word: str) -> bool:
+    if not p.brand:
+        return False
+    return any(b == word or (len(word) >= 4 and b.startswith(word)) for b in _text_words(p.brand))
+
+
+async def shortlist(cat: Catalogue, text: str, state: Any, limit: int = 8) -> list[ProductFacts]:
+    """Up to `limit` real, in-stock products for the planner to choose from, most relevant first:
+    1. what this chat already saw (last_results, selected, delivered refs; newest first);
+    2. products matching the category / need / colour / size / brand words in `text`
+       (typo-tolerant via canonical_category on words and word pairs), or the current
+       filters when the text names no category;
+    3. the newest in-stock products as fill.
+    `state` is a DialogueState. Never includes archived, out-of-stock or placeholder products."""
+    out: dict[int, ProductFacts] = {}
+
+    def add(products: Iterable[ProductFacts], cap: int = limit) -> None:
+        for p in products:
+            if len(out) >= cap:
+                return
+            if p.id not in out and _in_stock_real(p):
+                out[p.id] = p
+
+    # 1. Context the customer can point at ("idi", "2nd one", a quoted photo).
+    context: list[int] = []
+    for i in [*getattr(state, "last_results", []), getattr(state, "selected", None)]:
+        if i is not None and i not in context:
+            context.append(i)
+    for ref in reversed(getattr(state, "refs", None) or []):
+        for i in ref.p:
+            if i not in context:
+                context.append(i)
+    if context:
+        add(await cat.get(context[: SHORTLIST_CONTEXT * 2]), cap=min(limit, SHORTLIST_CONTEXT))
+
+    # 2. Words in the message.
+    words = _text_words(text)
+    categories = _text_categories(words, text or "")
+    colour = _text_colour(words)
+    size = _text_size(words)
+    current = getattr(state, "filters", None)
+    if not categories and current is not None and current.category:
+        categories = [current.category]
+    for c in categories[:3]:
+        if colour or size:
+            add(await cat.search(Filters(category=c, colour=colour, size=size), limit=limit))
+        add(await cat.search(Filters(category=c), limit=limit))
+    if not categories and (colour or size):
+        add(await cat.search(Filters(colour=colour, size=size), limit=limit))
+    for word in _brand_words(words, categories, colour):
+        hits = await cat.search(Filters(brand=word), limit=limit)
+        add(p for p in hits if _brand_hit(p, word))
+
+    # 3. Newest in-stock fill.
+    if len(out) < limit:
+        add(await cat.search(Filters(), limit=limit + len(out)))
+    return list(out.values())[:limit]
+
+
+def short_item(p: ProductFacts, lang: str | None) -> ShortItem:
+    """The planner's compact view of one product: name in the chat language, in-stock
+    colour -> sizes, price/fabric as recorded (None = not recorded)."""
+    name = (p.title_te if lang == "te" and p.title_te else p.title_en) or p.title_en
+    stock = {v.colour_key: [label for label, _qty in v.sizes] for v in p.available()}
+    return ShortItem(
+        id=p.id,
+        name=name[:60],
+        brand=p.brand,
+        category=canonical_category(p.category) or (p.category.lower() if p.category else None),
+        price=float(p.price) if p.price is not None else None,
+        stock=stock,
+        fabric=p.fabric,
+        has_photo=any(v.photo_key for v in p.variants),
+    )
