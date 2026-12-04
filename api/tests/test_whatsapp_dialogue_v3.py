@@ -344,3 +344,12 @@ def test_position_is_not_consent_to_hand_over():
                           expect=Expect(kind="owner"))
     out = turn("modatidi", state, planner)
     assert not out.handover and out.stage == "assistant"
+
+
+def test_accepted_draft_records_the_products_it_names():
+    """A checked draft that talks about a shortlisted product makes it the shown/selected item."""
+    planner = Plans(plan(step("details", ids=[7]), draft="Training Jersey white S size ₹349 andi."))
+    out = turn("S size saripotunda", DialogueState(language="tenglish", last_results=[1]), planner)
+    assert out.draft_used
+    assert 7 in out.shown_product_ids
+    assert out.state.selected == 7 and 7 in out.state.last_results

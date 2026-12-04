@@ -396,7 +396,7 @@ async def _isoquant(req: PlanRequest, http: Any) -> tuple[PlanResult | None, Int
         "messages": build_plan_messages(req),
         "temperature": 0,
         "max_tokens": MAX_TOKENS,
-        "reasoning_effort": getattr(s, "ai_reasoning_effort", "none") or "none",
+        "reasoning_effort": getattr(s, "ai_reasoning_effort", "low") or "low",
         "response_format": {
             "type": "json_schema",
             "json_schema": {"name": "plan_result", "strict": True, "schema": PLAN_SCHEMA},

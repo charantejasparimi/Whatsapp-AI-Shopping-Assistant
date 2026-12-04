@@ -2930,6 +2930,16 @@ async def _assistant_v3(
         if check is not None and check.ok:
             result.reply = draft
             result.draft_used = True
+            # Products the accepted draft talks about are what the customer now sees: record them,
+            # so "haa" / "adi" next turn points at the same item (and reports stay truthful).
+            low = draft.lower()
+            named = [p.id for p in used if (p.title_en and p.title_en.lower() in low) or (p.title_te and p.title_te in draft)]
+            if named:
+                result.shown_product_ids = list(dict.fromkeys([*result.shown_product_ids, *named]))
+                if not set(named) <= set(final.state.last_results):
+                    final.state.last_results = list(dict.fromkeys(named))[:3]
+                if len(set(named)) == 1:
+                    final.state.selected = named[0]
             if not _asks(draft):
                 # The template's question was not sent: never resolve a later "haa" against it.
                 final.state.pending = None

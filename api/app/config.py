@@ -39,7 +39,7 @@ class Settings(BaseSettings):
     # OpenAI-compatible; requests ask for zero data retention.
     isoquant_api_key: str | None = None
     ai_primary: str = "isoquant"
-    ai_reasoning_effort: str = "none"  # planner thinking: none (fast, ~2 s) | low | high  # "isoquant" (paid) or "groq" (free tier, ~8k tokens/min)
+    ai_reasoning_effort: str = "low"  # planner thinking: low (~3 s, more accurate) | none (~1.6 s) | high  # "isoquant" (paid) or "groq" (free tier, ~8k tokens/min)
     fallback_ai_url: str = "https://api.isoquant.ai/v1/chat/completions"
     fallback_ai_model: str = "deepseek-v4.1-flash-1017-fast"
     # WhatsApp assistant engine: "v3" (one planner call + checked draft) or "v2" (interpreter
