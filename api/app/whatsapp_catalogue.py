@@ -117,10 +117,22 @@ CATEGORY_ALIASES: dict[str, set[str]] = {
         "t-shirts", "tshirt", "tshirts", "t shirt", "tshrt", "t shrt", "tee", "tees", "jersey", "jerseys",
         "టీ షర్ట్", "టీషర్ట్", "జెర్సీ",
     },
-    "jeans": {
-        "jean", "jens", "jeens", "jeanse", "pant", "pants", "pyant", "pyants", "jeansu", "pantu",
-        "జీన్స్", "ప్యాంట్", "ప్యాంటు", "ఫ్యాంట్", "ఫ్యాంటు",
+    "jeans": {"jean", "jens", "jeens", "jeanse", "jeansu", "denims", "జీన్స్"},
+    # The shop's own clothing types (Manage dropdowns): trousers, tracks, shorts, inners, jackets.
+    "trousers": {
+        "trouser", "pant", "pants", "pyant", "pyants", "pantu", "formal pant", "formal pants", "chino", "chinos",
+        "ప్యాంట్", "ప్యాంటు", "ఫ్యాంట్", "ఫ్యాంటు", "ట్రౌజర్",
     },
+    "tracks": {
+        "track", "track pant", "track pants", "trackpant", "trackpants", "jogger", "joggers", "lower", "lowers",
+        "ట్రాక్", "ట్రాక్ ప్యాంట్", "ట్రాక్స్",
+    },
+    "shorts": {"short", "half pant", "half pants", "bermuda", "bermudas", "nikkar", "nicker", "nikar", "షార్ట్", "షార్ట్స్", "నిక్కర్"},
+    "inners": {
+        "inner", "innerwear", "inner wear", "vest", "vests", "banian", "baniyan", "banyan", "banian",
+        "brief", "briefs", "trunk", "trunks", "underwear", "drawer", "బనియన్", "బనీను", "డ్రాయర్", "ఇన్నర్",
+    },
+    "jacket": {"jackets", "jaket", "jakit", "jerkin", "జాకెట్"},
     "raincoat": {
         "raincoats", "rain coat", "rain coats", "raincot", "rain cot", "రెయిన్ కోట్", "రెయిన్‌కోట్", "రైన్ కోట్", "రైన్‌కోట్",
     },
@@ -295,6 +307,12 @@ def category_matches(p: ProductFacts, cat: str | None) -> bool:
     if not cat or not cat.strip():
         return True
     canon = canonical_category(cat)
+    # A product's recorded clothing type wins: "Men Solid Black Track Pants" is a Track, not
+    # "pants"/jeans, even though its title contains the word. Titles only decide when the type
+    # is not recorded (or not one we recognise).
+    own = canonical_category(p.category) if p.category else None
+    if canon and own:
+        return own == canon
     terms = _terms(cat)
     return any(_matches_text(t, terms, canon) for t in (p.category, p.title_en, p.title_te))
 

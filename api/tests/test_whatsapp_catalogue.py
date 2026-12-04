@@ -121,7 +121,7 @@ def test_fixture_facts_normalise():
         ("T-shirts", "t-shirt"),
         ("tshirt", "t-shirt"),
         ("Jersey", "t-shirt"),
-        ("pant", "jeans"),
+        ("pant", "trousers"),
         ("cheera", "saree"),
         ("kurti", "kurta"),
         ("rain coat", "raincoat"),
@@ -323,7 +323,11 @@ def test_placeholders_still_listed_for_owner_readiness():
         *[(w, "shirt") for w in ("shrt", "sirt", "shrit", "shirtu", "చొక్కా", "షర్ట్", "షర్టు", "SHRT")],
         *[(w, "t-shirt") for w in ("tshrt", "t shrt")],
         *[(w, "hoodie") for w in ("hudi", "hoody", "hudie", "హుడీ")],
-        *[(w, "jeans") for w in ("jens", "jeens", "pant", "pants", "pyant", "ప్యాంట్", "ఫ్యాంట్", "జీన్స్")],
+        *[(w, "jeans") for w in ("jens", "jeens", "జీన్స్")],
+        *[(w, "trousers") for w in ("pant", "pants", "pyant", "ప్యాంట్", "ఫ్యాంట్")],
+        *[(w, "tracks") for w in ("track pant", "joggers", "lower", "ట్రాక్")],
+        *[(w, "shorts") for w in ("shorts", "nikkar", "half pant")],
+        *[(w, "inners") for w in ("banian", "vest", "trunks", "బనియన్")],
         *[(w, "raincoat") for w in ("రెయిన్ కోట్", "రైన్ కోట్")],
         *[(w, "sweater") for w in ("sweter", "swetar", "sweatr")],
         *[(w, "kurta") for w in ("కుర్తా", "kurti", "kurtis")],
@@ -340,7 +344,7 @@ def test_category_typos_and_transliterations(raw, canon):
 
 @pytest.mark.parametrize(
     "word",
-    ["unda", "undi", "kavali", "kaavali", "enti", "short", "shorts", "skirt", "sweet", "sheet", "red",
+    ["unda", "undi", "kavali", "kaavali", "enti", "skirt", "sweet", "sheet", "red",
      "black", "white", "medium", "large", "cotton", "sare", "a shirt", "chudi", "want", "paint", "hood"],
 )
 def test_no_fuzzy_category_for_everyday_words(word):
@@ -397,3 +401,20 @@ def test_sql_named_category_without_stock_never_falls_back(monkeypatch, category
 def test_sql_typo_category_uses_canonical_terms():
     sql = compiled(Filters(category="shrt")).lower()
     assert "%shirt%" in sql and "%chokka%" in sql
+
+
+def test_recorded_clothing_type_beats_title_words():
+    """'Men Solid Black Track Pants' is a Track: a jeans or trousers search must not return it."""
+    from decimal import Decimal
+
+    from app.whatsapp_catalogue import category_matches
+    from app.whatsapp_types import ProductFacts, Variant
+
+    track = ProductFacts(1, "Men Solid Black Track Pants", None, "X", "Tracks", "Men", None, Decimal(599), False,
+                         (Variant("black", (("32", 2),)),))
+    assert category_matches(track, "tracks")
+    assert not category_matches(track, "jeans")
+    assert not category_matches(track, "pants")  # pants = trousers
+    untyped = ProductFacts(2, "Blue Denim Jeans", None, "X", None, None, None, Decimal(500), False,
+                           (Variant("blue", (("32", 1),)),))
+    assert category_matches(untyped, "jeans")  # no recorded type: the title decides
