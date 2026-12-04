@@ -305,3 +305,19 @@ def test_adapter_passes_the_planner_only_for_v3(monkeypatch):
     assert agent.planner_kwargs() == {"planner": sentinel}
     monkeypatch.setattr(agent, "get_settings", lambda: SimpleNamespace(whatsapp_engine="v2"))
     assert agent.planner_kwargs() == {}
+
+
+def test_cheapest_step_respects_the_customers_constraints():
+    """'Anything under 300 for men?' must never name an item with unknown audience (fixture 8)."""
+    import asyncio
+
+    from app.whatsapp_catalogue import FixtureCatalogue
+    from app.whatsapp_dialogue import _cheapest_step
+    from app.whatsapp_types import DialogueState, FilterPatch, Filters, NumberPatch, Step, TextPatch
+
+    cat = catalogue()
+    state = DialogueState(language="en", last_results=[8, 2, 7], filters=Filters())
+    step = Step(action="cheapest", product_ids=[8, 2, 7],
+                filters=FilterPatch(audience=TextPatch(op="set", value="men"), budget=NumberPatch(op="set", value=300)))
+    out = asyncio.run(_cheapest_step(step, state, cat, "en"))
+    assert 8 not in out.shown_product_ids

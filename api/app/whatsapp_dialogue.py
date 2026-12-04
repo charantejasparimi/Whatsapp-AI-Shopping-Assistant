@@ -2680,6 +2680,13 @@ async def _cheapest_step(step: Step, state: DialogueState, catalogue: Catalogue,
     pool = await _options(catalogue, ids) if ids else await catalogue.search(
         apply_patch(state.filters, _sets_only(step.filters), False), 10)
     cands = [p for p in pool if p.price is not None and not p.archived and p.available()]
+    # The customer's own constraints ("under 300 for men") still apply to the candidates: an item
+    # with an unknown audience or over budget is never "the cheapest for men under ₹300".
+    wanted = apply_patch(state.filters, _sets_only(step.filters), False)
+    if not wanted.is_empty():
+        from app.whatsapp_catalogue import eligible
+
+        cands = [p for p in cands if eligible(p, wanted)]
     if not cands:
         return _out(render_clarify("missing_item", [], lang), "assistant", state, "clarify", "model")
     p = min(cands, key=lambda x: x.price)

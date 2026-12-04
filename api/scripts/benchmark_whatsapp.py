@@ -415,6 +415,11 @@ def hard_failures(reply, *, shown, options, facts, action, filters=None, budgets
             if filters.budget is not None and (p.price is None or p.price > Decimal(str(filters.budget))):
                 out["budget_exceeded"] += 1
             elif not eligible(p, filters):
+                # One turn may run several searches ("chali ki" -> sweaters AND hoodies); the state
+                # keeps only the last category, so judge category per product in that case.
+                cats = {facts[j].category for j in shown if j in facts}
+                if len(cats) > 1 and eligible(p, filters.model_copy(update={"category": None})):
+                    continue
                 out["constraint_violated"] += 1
     if (handover and stage_after != "human") or (silent_stage and reply):
         out["reply_after_handover"] += 1
