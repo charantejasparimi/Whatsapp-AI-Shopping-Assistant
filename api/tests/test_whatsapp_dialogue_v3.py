@@ -321,3 +321,26 @@ def test_cheapest_step_respects_the_customers_constraints():
                 filters=FilterPatch(audience=TextPatch(op="set", value="men"), budget=NumberPatch(op="set", value=300)))
     out = asyncio.run(_cheapest_step(step, state, cat, "en"))
     assert 8 not in out.shown_product_ids
+
+
+def test_order_never_swaps_a_colour_the_customer_named():
+    """We asked the size for the shirt (wine only); 'teal M' must not become a wine order."""
+    from app.whatsapp_types import Pending
+
+    planner = Plans(plan(step("order", ids=[2], size="M")))  # the model dropped "teal"
+    state = DialogueState(language="tenglish", last_results=[2], selected=2,
+                          pending=Pending(kind="owner_offer", field="size"))
+    out = turn("teal M teesukuntanu", state, planner)
+    assert not out.handover
+    assert "ledu" in out.reply and "Wine" in out.reply
+
+
+def test_position_is_not_consent_to_hand_over():
+    """'modatidi' after an owner offer picks the first item; it is not a 'yes'."""
+    planner = Plans(plan(Step(action="answer_expect", answer="yes")))
+    from app.whatsapp_types import Expect, Pending
+
+    state = DialogueState(language="tenglish", last_results=[5, 1], pending=Pending(kind="owner_offer"),
+                          expect=Expect(kind="owner"))
+    out = turn("modatidi", state, planner)
+    assert not out.handover and out.stage == "assistant"

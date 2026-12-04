@@ -1018,8 +1018,9 @@ async def _pending_answer(
             new = state.model_copy(deep=True)
             new.pending = None
             return _out(t("ack", lang), "assistant", new, "thanks", "rule")
-        size = size_in(text) if pending.field == "size" else None
-        colour = colour_in(text) if pending.field == "colour" else None
+        # Read both: "teal M" while we asked only the size still names a colour, and an order
+        # must never go out in a different colour than the customer said.
+        size, colour = size_in(text), colour_in(text)
         if yes and not (size or colour) and pending.asks == 0:
             # "haa" is not a size: ask once more, more simply.
             p = (await _facts(catalogue, [state.selected])).get(state.selected)
@@ -1587,8 +1588,28 @@ async def _purchase_finish(
         return _out(t("no_longer_available", lang, name=name), "assistant", new, "details", "rule",
                     shown_product_ids=[found[0].id] if found else [])
     p = found[0]
+    wanted_size = normalize_size(size) if size else None
+    if colour == "untagged":
+        colour = None
+    if (wanted_size or colour) and not p.available(wanted_size, colour):
+        # The customer named a colour/size this item doesn't have ("teal M" when only wine M is
+        # in stock). Say so and offer what exists; never pass a different variant to the owner.
+        if colour and not p.available(None, colour):
+            want = colour_name(colour, lang)
+            haves = [colour_name(v.colour_key, lang) for v in p.available(wanted_size, None) if v.colour_key != "untagged"]
+            field = "colour"
+        else:
+            want = wanted_size or ""
+            haves = sorted({s for v in p.available(None, colour) for s, _ in v.sizes})
+            field = "size"
+        haves = list(dict.fromkeys(haves))
+        if haves:
+            new.selected = p.id
+            new.pending = Pending(kind="owner_offer", field=field)  # type: ignore[arg-type]
+            reply = t("order_variant_missing", lang, name=_pname(p, lang), want=want, have=_joined(haves))
+            return _out(reply, "assistant", new, "details", "rule", shown_product_ids=[p.id])
     known_size, known_colour = _order_choice(p, new)
-    size = normalize_size(size) if size else known_size
+    size = wanted_size or known_size
     colour = colour or known_colour
     parts = [_pname(p, lang)]
     if colour and colour != "untagged":
@@ -2727,6 +2748,11 @@ async def _run_step(
         return [await _reference(action, inp, state, original, catalogue, lang, quote_kind, quote_ids, rb)]
     if a == "order":
         size, colour = _step_size_colour(step)
+        # The customer's own words win: the model may leave out a colour it can't see in stock
+        # ("teal M teesukuntanu" when only wine exists), and an order must never change colour.
+        said_colour = colour_in(inp.text or "")
+        size = size or size_in(inp.text or "")
+        colour = colour or (said_colour if said_colour != "untagged" else None)
         ids = list(step.product_ids)
         if len(ids) > 1:
             fits = [p.id for p in await _options(catalogue, ids) if p.available(size, colour)]
@@ -2773,7 +2799,21 @@ async def _run_step(
     if a == "answer_expect" and expect_before is not None:
         if expect_before.kind == "service_field" and state.service is not None:
             return [_service_note(step.value or inp.text or "", state, lang, rb)]
+        text = inp.text or ""
         said = step.value or {"yes": "haa", "no": "vaddu"}.get(step.answer or "", "")
+        if (
+            step.answer == "yes"
+            and not step.value
+            and expect_before.kind in ("owner", "order")
+            and not (is_affirmative(text) or is_acknowledgement(text))
+        ):
+            # Handing the chat over (or ordering) needs a real "yes" from the customer; "modatidi"
+            # ("the first one") is a choice, not consent.
+            said = ""
+            position = parse_position(text)
+            if position is not None and state.last_results:
+                return [await _reference(TurnAction(action="select", reference=Reference(kind="position", position=position)),
+                                         inp, state, original, catalogue, lang, quote_kind, quote_ids, rb)]
         if said:
             state.expect = expect_before
             out = await _expect_answer(_replace(inp, text=said), state, original, catalogue, lang, quote_kind,

@@ -140,6 +140,12 @@ TEMPLATES: dict[str, dict[Language, str]] = {
         "te": "{size} లేదు — {stock} ఉంది",
         "tenglish": "{size} ledu — {stock} undi",
     },
+    # An order for a colour/size the product doesn't have: never swap it silently.
+    "order_variant_missing": {
+        "en": "{name} isn't available in {want} — we have {have}. Would you like {have} instead?",
+        "te": "{name} {want}లో లేదు అండి — {have} ఉంది. {have} తీసుకుంటారా?",
+        "tenglish": "{name} {want} lo ledu andi — {have} undi. {have} teesukuntara?",
+    },
     # "haa" after a question that needs a value: ask it again, more simply.
     "ask_size_simple": {
         "en": "Which size? {options}",
