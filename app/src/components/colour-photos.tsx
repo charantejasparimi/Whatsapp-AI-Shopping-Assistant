@@ -125,7 +125,7 @@ export function ColourPhotos({ modelId, colour }: { modelId: number; colour: Col
             accessibilityRole="button"
             onPress={() => (remove.mutate({ photoId: removed, restore: true }), setRemoved(null))}
             style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 12 }}>
-            <Txt weight={700} style={{ color: '#FFB98A' }}>
+            <Txt weight={700} style={{ color: colors.lime }}>
               {t('stock.undo')}
             </Txt>
           </Pressable>

@@ -426,7 +426,7 @@ const styles = StyleSheet.create({
   small: { minHeight: 36, minWidth: 44, paddingHorizontal: 12, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
   err: { fontSize: 12, color: colors.danger },
   link: { minHeight: 40, justifyContent: 'center' },
-  modelChip: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#FBE9DB', borderRadius: 10, paddingLeft: 12, gap: 6 },
+  modelChip: { flexDirection: 'row', alignItems: 'center', backgroundColor: colors.stockTint, borderRadius: 10, paddingLeft: 12, gap: 6 },
   iconBtn: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
   toggle: { flexDirection: 'row', backgroundColor: colors.chip, borderRadius: 12, padding: 3, gap: 3 },
   toggleBtn: { flex: 1, minHeight: 40, borderRadius: 10, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6 },

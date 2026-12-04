@@ -48,7 +48,7 @@ export function PalettePicker({
               key={c.key}
               accessibilityRole="button"
               onPress={() => onPick(c)}
-              style={({ pressed }) => [styles.option, pressed && { backgroundColor: '#FBE9DB' }]}>
+              style={({ pressed }) => [styles.option, pressed && { backgroundColor: colors.stockTint }]}>
               <View style={[styles.swatch, { backgroundColor: c.hex }, c.key === UNTAGGED.key && styles.noneSwatch]} />
               <Txt weight={600} style={{ fontSize: 14, flexShrink: 1 }} numberOfLines={2}>
                 {colourName(c, i18n.language)}

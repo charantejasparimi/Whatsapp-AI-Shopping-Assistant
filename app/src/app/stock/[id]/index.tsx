@@ -6,6 +6,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 
 import { ColourPhotos } from '@/components/colour-photos';
+import { DeleteItemButton } from '@/components/delete-item-button';
 import { CheckIcon, CloseIcon, PlusIcon } from '@/components/icons-extra';
 import { PalettePicker } from '@/components/palette-picker';
 import { TopBar } from '@/components/top-bar';
@@ -147,6 +148,8 @@ export default function ModelDetail() {
             </Txt>
           </View>
         ) : null}
+
+        <DeleteItemButton id={id} name={titleOf(m, lang)} />
       </ScrollView>
 
       <View style={styles.status} accessibilityLiveRegion="polite">
@@ -326,7 +329,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
   },
-  colourChipOn: { backgroundColor: '#FBE9DB', borderWidth: 2, borderColor: colors.stock },
+  colourChipOn: { backgroundColor: colors.stockTint, borderWidth: 2, borderColor: colors.stock },
   noneSwatch: { borderStyle: 'dashed', borderColor: colors.muted, borderWidth: 1.5 },
   swatch: { width: 18, height: 18, borderRadius: 999, borderWidth: 1, borderColor: 'rgba(0,0,0,0.25)' },
   addChip: {

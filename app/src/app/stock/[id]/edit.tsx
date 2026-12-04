@@ -5,10 +5,11 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 
 import { ModelFieldsForm, toFields, type FormValues } from '@/components/model-form';
+import { DeleteItemButton } from '@/components/delete-item-button';
 import { TopBar } from '@/components/top-bar';
 import { Txt } from '@/components/txt';
 import { ApiError } from '@/lib/api';
-import { useArchive, useModel, useUpdateModel, type StockModel } from '@/lib/stock';
+import { useModel, useUpdateModel, type StockModel } from '@/lib/stock';
 import { colors } from '@/theme';
 
 const toValues = (m: StockModel): FormValues => ({
@@ -49,8 +50,7 @@ function EditForm({ model }: { model: StockModel }) {
   const [errors, setErrors] = useState<Partial<Record<keyof FormValues, string>>>({});
   const [failure, setFailure] = useState<string | null>(null);
   const update = useUpdateModel(model.id);
-  const archive = useArchive();
-  const busy = update.isPending || archive.isPending;
+  const busy = update.isPending;
 
   const save = () => {
     const { fields, errors: e } = toFields(values, t);
@@ -63,15 +63,6 @@ function EditForm({ model }: { model: StockModel }) {
         setFailure(err instanceof ApiError && err.status === 409 ? t('stock.form.duplicate') : t('common.networkError')),
     });
   };
-
-  const doArchive = () =>
-    archive.mutate(
-      { id: model.id },
-      {
-        onSuccess: () => router.dismissTo({ pathname: '/stock', params: { archived: String(model.id) } }),
-        onError: () => setFailure(t('common.networkError')),
-      },
-    );
 
   return (
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
@@ -107,14 +98,7 @@ function EditForm({ model }: { model: StockModel }) {
             {update.isPending ? t('common.saving') : t('stock.form.saveChanges')}
           </Txt>
         </Pressable>
-        <View style={styles.archiveBox}>
-          <Pressable accessibilityRole="button" disabled={busy} onPress={doArchive} style={styles.archive}>
-            <Txt weight={700} style={{ color: colors.danger, fontSize: 15 }}>
-              {t('stock.form.archive')}
-            </Txt>
-          </Pressable>
-          <Txt style={{ fontSize: 12, color: colors.muted, textAlign: 'center' }}>{t('stock.form.archiveHint')}</Txt>
-        </View>
+        <DeleteItemButton id={model.id} name={model.title_en} />
       </ScrollView>
     </KeyboardAvoidingView>
   );
@@ -131,15 +115,6 @@ const styles = StyleSheet.create({
     backgroundColor: colors.stock,
     flexDirection: 'row',
     gap: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  archiveBox: { gap: 4, marginTop: 8 },
-  archive: {
-    minHeight: 50,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: colors.danger,
     alignItems: 'center',
     justifyContent: 'center',
   },

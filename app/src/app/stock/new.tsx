@@ -11,13 +11,13 @@ import { CheckIcon, CloseIcon, PlusIcon } from '@/components/icons-extra';
 import { emptyForm, ModelFieldsForm, toFields, type FormValues } from '@/components/model-form';
 import { PalettePicker } from '@/components/palette-picker';
 import { PhotoSourceSheet } from '@/components/photo-source-sheet';
-import { StockSizesGrid, type GridRow } from '@/components/stock-sizes-grid';
+import { quickSizesFor, StockSizesGrid, type GridRow } from '@/components/stock-sizes-grid';
 import { TopBar } from '@/components/top-bar';
 import { Txt } from '@/components/txt';
 import { ApiError } from '@/lib/api';
 import { clearDraft, loadDraft, previewUploads, saveDraft, type GroupDraft, type StockDraft } from '@/lib/draft';
 import { pickImages, uploadSource } from '@/lib/photos';
-import { colourName, UNTAGGED, useCreateModel, usePalette, type NewColour, type PaletteColour } from '@/lib/stock';
+import { colourName, UNTAGGED, useCreateModel, usePalette, useStockOptions, type NewColour, type PaletteColour } from '@/lib/stock';
 import { colors } from '@/theme';
 
 type Uploaded = { upload_id: number; thumb_upload_id: number; width: number; height: number };
@@ -64,6 +64,8 @@ export default function NewModel() {
   const [groups, setGroups] = useState<GroupDraft[]>([]);
   const [sizesOpen, setSizesOpen] = useState(false);
   const [values, setValues] = useState<FormValues>(emptyForm);
+  const stockOptions = useStockOptions();
+  const category = stockOptions.data?.find((o) => o.id === values.category_id);
   const [checks, setChecks] = useState<Set<keyof FormValues>>(new Set());
   const [errors, setErrors] = useState<Partial<Record<keyof FormValues, string>>>({});
   const [failure, setFailure] = useState<string | null>(null);
@@ -575,6 +577,7 @@ export default function NewModel() {
             {sizesOpen ? (
               <View style={[styles.card, { gap: 12 }]}>
                 <StockSizesGrid
+                  quick={category?.sizes?.length ? category.sizes : quickSizesFor(category?.name_en)}
                   rows={rows}
                   sizes={sizesBy}
                   onSetQty={setQty}
@@ -712,7 +715,7 @@ const styles = StyleSheet.create({
     borderWidth: 2,
     borderStyle: 'dashed',
     borderColor: colors.stock,
-    backgroundColor: '#FFF8F0',
+    backgroundColor: '#F9FBF3',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 10,
@@ -730,7 +733,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
   },
-  groupChipOn: { borderWidth: 2, borderColor: colors.stock, backgroundColor: '#FBE9DB' },
+  groupChipOn: { borderWidth: 2, borderColor: colors.stock, backgroundColor: colors.stockTint },
   dot: { width: 18, height: 18, borderRadius: 999, borderWidth: 1, borderColor: 'rgba(0,0,0,0.2)' },
   dotSmall: { width: 10, height: 10, borderRadius: 999, borderWidth: 1, borderColor: 'rgba(0,0,0,0.25)' },
   noneDot: { borderStyle: 'dashed', borderColor: colors.muted, borderWidth: 1.5 },

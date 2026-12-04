@@ -11,7 +11,8 @@
     "close": "Close",
     "saving": "Saving…",
     "saved": "Saved",
-    "loading": "Loading…"
+    "loading": "Loading…",
+    "cancel": "Cancel"
   },
   "home": {
     "hello": "Hello",
@@ -20,11 +21,11 @@
     "orders": "Orders",
     "ordersSub": "Tailoring and printing orders",
     "open": "Open {{name}}",
-    "low": "{{count}} running low",
-    "pieces_one": "{{count}} piece",
-    "pieces_other": "{{count}} pieces",
-    "newOrders": "{{count}} new",
-    "dueWeek": "{{count}} due this week"
+    "low": "{{n}} running low",
+    "pieces_one": "{{n}} piece",
+    "pieces_other": "{{n}} pieces",
+    "newOrders": "{{n}} new",
+    "dueWeek": "{{n}} due this week"
   },
   "stock": {
     "title": "Stock",
@@ -112,7 +113,14 @@
     "qtyNotEntered": "Quantity not entered",
     "qtyNotEnteredHint": "Pieces haven't been counted for this colour yet. Type a size below and tap Add size, then use + to count.",
     "showHiddenNoColour": "Show hidden No colour",
-    "hideEmptyNoColour": "Hide empty No colour"
+    "hideEmptyNoColour": "Hide empty No colour",
+    "delete": {
+      "button": "Delete item",
+      "hint": "Removes it from stock, downloads and the WhatsApp assistant. You can undo right after.",
+      "confirmTitle": "Delete {{name}}?",
+      "confirmBody": "It will disappear from your stock list, downloads and the WhatsApp assistant.",
+      "confirm": "Delete"
+    }
   },
   "orders": {
     "title": "Orders",
@@ -303,7 +311,23 @@
     "fabricCustomHint": "This name is saved on this item. To reuse it, add it to the dropdown.",
     "titleHint": "Choosing a clothing type fills the name. You can change it.",
     "allBrands": "All brands",
-    "brand": "Brand"
+    "brand": "Brand",
+    "optionsHintShort": "Choices shown when adding stock. Tap a row to rename; the switch hides it from new listings.",
+    "addShort": "Add",
+    "hiddenSection": "Hidden ({{count}})",
+    "hiddenSectionHint": "Still on existing items, but not offered for new listings.",
+    "shownToast": "Shown again",
+    "hiddenToast": "Hidden from new listings",
+    "sizeFormat": "Sizes shown when adding stock",
+    "sizeMode_auto": "Automatic",
+    "sizeMode_letters": "Letters (S, M, L)",
+    "sizeMode_waist": "Waist (28, 30…)",
+    "sizeMode_free": "Free size",
+    "sizeFrom": "From",
+    "sizeTo": "To",
+    "sizePreview": "Size buttons",
+    "sizeAutoHint": "Automatic (from the name)",
+    "sizeFree": "Free size"
   },
   "newItem": {
     "photos": "Photos",

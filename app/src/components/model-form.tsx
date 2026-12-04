@@ -322,7 +322,7 @@ export function SizesEditor({ colour, onChange }: { colour: NewColour; onChange:
 }
 
 const styles = StyleSheet.create({
-  catalogCard: { backgroundColor: '#FFF8F0', borderRadius: 16, borderWidth: 1, borderColor: '#F1D6BE', padding: 14, gap: 10 },
+  catalogCard: { backgroundColor: '#F9FBF3', borderRadius: 16, borderWidth: 1, borderColor: '#DCE6C4', padding: 14, gap: 10 },
   audienceRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   audienceChip: { minHeight: 46, paddingHorizontal: 18, paddingVertical: 10, borderWidth: 1, borderColor: '#E8C3A8', borderRadius: 999, backgroundColor: '#fff', justifyContent: 'center' },
   audienceOn: { backgroundColor: colors.stock, borderColor: colors.stock },
@@ -336,7 +336,7 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     borderWidth: 1,
     borderColor: colors.stock,
-    backgroundColor: '#FBE9DB',
+    backgroundColor: colors.stockTint,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,

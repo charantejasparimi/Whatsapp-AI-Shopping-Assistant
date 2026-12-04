@@ -10,6 +10,25 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import Db
 from app.models import StockOption
+from app.palette import normalize_size, size_sort
+
+
+def clean_sizes(value: list[str] | None) -> list[str] | None:
+    """Normalise ("xxl" -> "2XL"), drop blanks and repeats, keep wearing order. [] -> None."""
+    if value is None:
+        return None
+    out: list[str] = []
+    for raw in value:
+        label = normalize_size(str(raw))
+        if not label:
+            continue
+        if len(label) > 12:
+            raise ValueError("A size can be at most 12 characters")
+        if label not in out:
+            out.append(label)
+    if len(out) > 30:
+        raise ValueError("At most 30 sizes")
+    return sorted(out, key=lambda s: (size_sort(s), s)) or None
 
 router = APIRouter(prefix="/stock/options", tags=["stock options"])
 
@@ -17,7 +36,7 @@ router = APIRouter(prefix="/stock/options", tags=["stock options"])
 def option_out(option: StockOption) -> dict:
     return {
         key: getattr(option, key)
-        for key in ("id", "kind", "name_en", "name_te", "audience_id", "active", "sort")
+        for key in ("id", "kind", "name_en", "name_te", "audience_id", "active", "sort", "sizes")
     }
 
 
@@ -26,6 +45,12 @@ class OptionCreate(BaseModel):
     name_en: str = Field(min_length=1, max_length=80)
     name_te: str | None = Field(default=None, max_length=80)
     audience_id: int | None = Field(default=None, gt=0)
+    sizes: list[str] | None = Field(default=None, max_length=40)
+
+    @field_validator("sizes")
+    @classmethod
+    def _sizes(cls, value: list[str] | None) -> list[str] | None:
+        return clean_sizes(value)
 
     @field_validator("name_en", "name_te")
     @classmethod
@@ -39,6 +64,8 @@ class OptionCreate(BaseModel):
     def scope(self):
         if self.audience_id is not None and self.kind != "category":
             raise ValueError("Only categories can belong to an audience")
+        if self.sizes is not None and self.kind != "category":
+            raise ValueError("Only clothing types have sizes")
         return self
 
 
@@ -47,6 +74,12 @@ class OptionUpdate(BaseModel):
     name_te: str | None = Field(default=None, max_length=80)
     active: bool = True
     sort: int = Field(default=0, ge=0, le=100_000)
+    sizes: list[str] | None = Field(default=None, max_length=40)  # send null for automatic
+
+    @field_validator("sizes")
+    @classmethod
+    def _sizes(cls, value: list[str] | None) -> list[str] | None:
+        return clean_sizes(value)
 
     @field_validator("name_en", "name_te")
     @classmethod
@@ -132,6 +165,8 @@ async def update_option(option_id: int, body: OptionUpdate, db: Db):
     option = await db.get(StockOption, option_id)
     if option is None:
         raise HTTPException(404, "Dropdown choice not found")
+    if "sizes" in body.model_fields_set and option.kind != "category" and body.sizes is not None:
+        raise HTTPException(422, "Only clothing types have sizes")
     for key, value in body.model_dump(exclude_unset=True).items():
         setattr(option, key, value)
     await _commit(db)

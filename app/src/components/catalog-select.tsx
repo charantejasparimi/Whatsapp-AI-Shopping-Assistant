@@ -99,7 +99,7 @@ const styles = StyleSheet.create({
   close: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 8 },
   search: { minHeight: 50, borderWidth: 1, borderColor: colors.border, borderRadius: 12, paddingHorizontal: 14, fontSize: 16, color: colors.ink, backgroundColor: '#fff' },
   option: { minHeight: 48, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12, backgroundColor: '#fff', justifyContent: 'center' },
-  selected: { backgroundColor: '#FBE9DB', borderWidth: 1, borderColor: colors.stock },
+  selected: { backgroundColor: colors.stockTint, borderWidth: 1, borderColor: colors.stock },
   add: { minHeight: 50, backgroundColor: colors.stock, borderRadius: 12, padding: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
   check: { fontSize: 11, color: '#5C4400', backgroundColor: '#FFE38A', paddingHorizontal: 8, paddingVertical: 2, borderRadius: 999, overflow: 'hidden' },
 });

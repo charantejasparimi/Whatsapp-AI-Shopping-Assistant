@@ -16,6 +16,7 @@ export type StockOption = {
   audience_id: number | null;
   active: boolean;
   sort: number;
+  sizes?: string[] | null; // clothing types: owner-chosen size buttons; null = automatic
 };
 export type NewStockOption = Pick<StockOption, 'kind' | 'name_en'> & Partial<Pick<StockOption, 'name_te' | 'audience_id'>>;
 export type StockModel = {

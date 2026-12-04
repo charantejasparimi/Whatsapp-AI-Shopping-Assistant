@@ -3,8 +3,10 @@ from pathlib import Path
 
 import pytest
 
-# Database tests write to whatever DATABASE_URL points at; .env.local is the LIVE shop database.
-# They are off unless RUN_DB_TESTS=1 (ideally with DATABASE_URL set to a Neon test branch).
+# Database tests write to whatever DATABASE_URL points at. .env.local is the LIVE shop database, and
+# test rows (e.g. "Options c047ca25 Men") showed up in the owner's app while tests ran. So database
+# tests are off unless asked for: RUN_DB_TESTS=1 (ideally with DATABASE_URL set to a Neon test branch).
+# Otherwise settings get a harmless URL and every database test skips itself.
 if os.environ.get("RUN_DB_TESTS") != "1" or not (Path(__file__).resolve().parents[2] / ".env.local").exists():
     os.environ["DATABASE_URL"] = "postgresql://u:p@localhost/test"
     os.environ.pop("DATABASE_URL_UNPOOLED", None)
