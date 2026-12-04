@@ -378,3 +378,11 @@ def test_waist_size_after_a_list_is_a_size_not_item_32():
     state = DialogueState(language="en", last_results=[1, 2, 3], pending=Pending(kind="question", field="size", options=[1, 2, 3]))
     out = turn("32", state, Plans(plan(step("search", size="32"))))
     assert out.reply  # no crash
+
+
+def test_search_draft_that_names_no_product_is_not_used():
+    """'Sare, inko shirt chupisthanu' hid the real list: the template list must be sent."""
+    planner = Plans(plan(step("search", category="shirt"), draft="Sare andi, inko shirt chupisthanu."))
+    out = turn("inko shirt chupinchu", DialogueState(language="tenglish"), planner)
+    assert not out.draft_used and out.shown_product_ids
+    assert "no_products_named" in out.draft_problems

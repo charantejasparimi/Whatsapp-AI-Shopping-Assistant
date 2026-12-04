@@ -3343,6 +3343,16 @@ async def _assistant_v3(
             )
         except Exception:  # noqa: BLE001 - a checker bug must never send an unchecked draft
             check = None
+        # A draft that found products but names none of them ("I'll show you shirts") would hide the
+        # real list: send the templates (which list them) instead.
+        searched = any(s.action in ("search", "browse", "cheapest", "compare") for s in steps)
+        if check is not None and check.ok and searched and result.shown_product_ids:
+            low_draft = draft.lower()
+            shown_facts = [p for p in used if p.id in result.shown_product_ids]
+            if not any((p.title_en and p.title_en.lower()[:24] in low_draft) or (p.title_te and p.title_te[:16] in draft)
+                       for p in shown_facts):
+                check = None
+                result.draft_problems = ["no_products_named"]
         if check is not None and check.ok:
             result.reply = draft
             result.draft_used = True
@@ -3362,6 +3372,6 @@ async def _assistant_v3(
             elif final.state.pending is None:
                 inferred = _infer_expect(steps, final.state)
                 final.state.pending = _pending_from_expect(inferred, final.state)
-        else:
+        elif not result.draft_problems:
             result.draft_problems = list(check.problems) if check is not None else ["checker_error"]
     return result
