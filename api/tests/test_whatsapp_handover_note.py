@@ -134,11 +134,15 @@ def test_waiting_note_due_rules():
 
 
 class FakeResult:
-    def __init__(self, value):
+    def __init__(self, value, row=None):
         self.value = value
+        self.row = row
 
     def scalar_one_or_none(self):
         return self.value
+
+    def first(self):  # locked_rows: (contact, settings, conversation)
+        return self.row
 
 
 class FakeDb:
@@ -157,7 +161,9 @@ class FakeDb:
         )
 
     async def execute(self, stmt, params=None):
-        return FakeResult(self.contact.id if self.contact.enabled else None)
+        return FakeResult(
+            self.contact.id if self.contact.enabled else None, (self.contact, self.config, self.session)
+        )
 
     async def get(self, model, key):
         return {
@@ -546,7 +552,9 @@ def test_customer_requests_summary_and_failures(monkeypatch):
 def test_live_turn_receives_the_customers_requests(fake_turn, configured, monkeypatch):
     monkeypatch.setattr(agent, "customer_requests", _fixed_requests)
     db = FakeDb(context=DialogueState(language="en").model_dump(mode="json"))
-    send(db, "what about my order?")
+    send(db, "black shirt unda")  # not an order-status question: requests are not read
+    assert fake_turn[-1].customer_requests == ()
+    send(db, "where is my order")
     assert fake_turn[-1].customer_requests == FIXED
 
 
@@ -554,7 +562,7 @@ FIXED = ({"kind": "order", "status": "new", "title": "Printed Men Trunk", "colou
           "quantity": 1, "price": 86.0, "created_at": NOW.isoformat()},)
 
 
-async def _fixed_requests(db, contact_id):
+async def _fixed_requests(db, contact_id, catalogue=None):
     assert contact_id == 1
     return FIXED
 

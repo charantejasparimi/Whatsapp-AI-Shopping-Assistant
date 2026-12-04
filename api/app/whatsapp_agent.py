@@ -35,7 +35,12 @@ from app.models import (
 )
 from app.palette import COLOUR_INFO
 from app.whatsapp import _private, owner_access
-from app.whatsapp_catalogue import FixtureCatalogue, SqlCatalogue, readiness
+from app.whatsapp_catalogue import (
+    FixtureCatalogue,
+    MemoCatalogue,
+    SqlCatalogue,
+    readiness,
+)
 from app.whatsapp_contacts import normalize_phone
 from app.whatsapp_interpreter import groq_interpret
 from app.whatsapp_planner import plan_turn
@@ -74,7 +79,7 @@ TTL = timedelta(minutes=10)
 logger = logging.getLogger(__name__)
 MAX_DEDUPE_IDS = 10_000
 STAGES: tuple[str, ...] = ("idle", "language", "choice", "assistant", "human")
-HIDDEN_MESSAGE_KEYS = ("revision", "epoch")
+HIDDEN_MESSAGE_KEYS = ("revision", "epoch", "bot_turn")
 SYNTHETIC_FIXTURE = (
     Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "whatsapp_conversations.json"
 )
@@ -137,10 +142,32 @@ async def set_config(body: SettingsPatch, db: Db, response: Response):
 async def conversation_lock(db: Db, contact_id: int):
     # Settings updates take the exclusive global lock. Every conversation
     # writer takes its shared counterpart before the individual contact lock.
-    await db.execute(text("SELECT pg_advisory_xact_lock_shared(817204, 0)"))
+    # One round trip: PostgreSQL evaluates a plain SELECT list left to right, so the shared
+    # global lock is still taken before the contact lock.
     await db.execute(
-        text("SELECT pg_advisory_xact_lock(817204, :id)"), {"id": contact_id}
+        text("SELECT pg_advisory_xact_lock_shared(817204, 0), pg_advisory_xact_lock(817204, :id)"),
+        {"id": contact_id},
     )
+
+
+async def locked_rows(db: Db, contact_id: int):
+    """(contact, settings, conversation) re-read in one statement after conversation_lock.
+    contact/conversation may be None; missing settings is a 503 as in settings()."""
+    row = (
+        await db.execute(
+            select(WhatsAppTestContact, WhatsAppAgentSettings, WhatsAppConversation)
+            .outerjoin(WhatsAppAgentSettings, WhatsAppAgentSettings.id == 1)
+            .outerjoin(WhatsAppConversation, WhatsAppConversation.contact_id == WhatsAppTestContact.id)
+            .where(WhatsAppTestContact.id == contact_id)
+            .execution_options(populate_existing=True)
+        )
+    ).first()
+    if row is None:
+        return None, None, None
+    contact, config, session = row
+    if config is None:
+        raise HTTPException(503, "Run database migrations")
+    return contact, config, session
 
 
 async def contact_for(db: Db, contact_id: int):
@@ -310,14 +337,62 @@ def owner_choice(value, state):
 ROLES = {"in": "customer", "out": "assistant", "owner": "owner"}
 
 
-def history_lines(messages, exclude_id=None) -> tuple[HistoryLine, ...]:
+def history_lines(messages, exclude_id=None, exclude_ids=()) -> tuple[HistoryLine, ...]:
     """At most 10 earlier lines of at most 300 characters, oldest first."""
+    skip = {exclude_id, *exclude_ids}
     lines = [
         HistoryLine(role=ROLES[m["direction"]], text=str(m.get("text") or "")[:300])
         for m in messages
-        if m.get("id") != exclude_id and m.get("direction") in ROLES
+        if m.get("id") not in skip and m.get("direction") in ROLES
     ]
     return tuple(lines[-10:])
+
+
+MERGE_TEXTS = 3  # at most this many customer texts in one turn (earlier unanswered + current)
+# A reply the customer saw or may still see. "failed" (and "skipped") replies never reached
+# the chat: the bridge reports a stale reply it dropped as "failed".
+ANSWERED = frozenset({"sent", "pending"})
+
+
+def unanswered_before(messages, current_id) -> tuple[list[dict], list[str]]:
+    """Earlier customer messages of this chat, oldest first, whose bot turn produced no reply the
+    customer received (the reply failed or was dropped as stale, or a newer message overtook the
+    turn), plus the ids of those undelivered replies. A customer message records the revision of
+    its bot turn (`bot_turn`); a reply carries the same `revision`. The walk back stops at an owner
+    message, a message that was not a bot turn (or was deliberately left silent), or one answered
+    by a sent/pending reply."""
+    answered = {m.get("revision") for m in messages if m.get("direction") == "out" and m.get("delivery") in ANSWERED}
+    earlier: list[dict] = []
+    for m in messages:
+        if m.get("id") == current_id:
+            break
+        earlier.append(m)
+    texts: list[dict] = []
+    for m in reversed(earlier):
+        direction = m.get("direction")
+        if direction == "out":
+            continue
+        turn = m.get("bot_turn")
+        if direction != "in" or isinstance(turn, bool) or not isinstance(turn, int) or turn in answered:
+            break
+        if str(m.get("text") or "").strip():
+            texts.append(m)
+            if len(texts) >= MERGE_TEXTS - 1:
+                break
+    turns = {m["bot_turn"] for m in texts}
+    dead = [
+        m["id"] for m in messages
+        if m.get("direction") == "out" and m.get("revision") in turns and m.get("delivery") not in ANSWERED
+    ]
+    return texts[::-1], dead
+
+
+def mark_bot_turn(session, message_id: str, value: int | bool) -> None:
+    """Record on the stored customer message the revision of its bot turn (False once a
+    deliberate silence answered it)."""
+    session.messages = [
+        dict(m, bot_turn=value) if m.get("id") == message_id else m for m in session.messages
+    ]
 
 
 def as_stage(value) -> Stage:
@@ -498,7 +573,7 @@ def request_summary(row, product) -> dict:
     }
 
 
-async def customer_requests(db, contact_id: int) -> tuple[dict, ...]:
+async def customer_requests(db, contact_id: int, catalogue=None) -> tuple[dict, ...]:
     """This contact's last 10 requests, newest first. Read-only; any failure (e.g. the table is
     not migrated yet) gives an empty tuple and never blocks the turn."""
     try:
@@ -516,7 +591,7 @@ async def customer_requests(db, contact_id: int) -> tuple[dict, ...]:
             if ids:
                 try:
                     async with db.begin_nested():
-                        facts = {p.id: p for p in await SqlCatalogue(db).get(ids)}
+                        facts = {p.id: p for p in await (catalogue or SqlCatalogue(db)).get(ids)}
                 except Exception as exc:  # noqa: BLE001 - titles are optional
                     logger.warning("WhatsApp request products unavailable: %s", type(exc).__name__)
                     facts = {}
@@ -547,8 +622,7 @@ async def event(body: Event, db: Db):
     await conversation_lock(db, contact_id)
     # Eligibility/settings may have changed while the locks were pending.
     db.expire_all()
-    contact = await db.get(WhatsAppTestContact, contact_id)
-    config = await settings(db)
+    contact, config, session = await locked_rows(db, contact_id)
     if (
         not contact
         or not contact.enabled
@@ -556,7 +630,6 @@ async def event(body: Event, db: Db):
         or (body.self_chat and not config.self_chat)
     ):
         return {}
-    session = await db.get(WhatsAppConversation, contact_id)
     if session is None:
         session = WhatsAppConversation(
             contact_id=contact_id,
@@ -650,12 +723,27 @@ async def event(body: Event, db: Db):
         await db.commit()
         return {"reply": reply, "reply_token": token, "images": []}
     revision = session.revision
-    requests = await customer_requests(db, contact_id)
+    # Earlier messages the customer got no reply to (a newer message overtook their turn, or
+    # the bridge dropped the reply as stale) are answered together with this one. Only in the
+    # assistant stage: the idle/language/choice rules expect one short message ("2", "hi").
+    merge = session.state == "assistant" and not returning
+    merged, dead = unanswered_before(session.messages, body.message_id) if merge else ([], [])
+    turn_text = "\n".join([*(str(m["text"]) for m in merged), body.text])
+    mark_bot_turn(session, body.message_id, revision)
+    catalogue = MemoCatalogue(SqlCatalogue(db))
+    # Only an order-status question (or a returning customer) reads the saved requests.
+    requests = (
+        await customer_requests(db, contact_id, catalogue)
+        if returning or rules.order_status_question(turn_text)
+        else ()
+    )
     inp = DialogueInput(
-        text=body.text,
+        text=turn_text,
         stage=as_stage(session.state),
         state=load_state(session.context),
-        history=history_lines(session.messages, exclude_id=body.message_id),
+        history=history_lines(
+            session.messages, exclude_id=body.message_id, exclude_ids=[m["id"] for m in merged] + dead
+        ),
         reply_to_id=body.reply_to_id,
         quoted_text=body.quoted_text,
         is_forwarded=body.is_forwarded,
@@ -665,7 +753,7 @@ async def event(body: Event, db: Db):
     # Release locks while the turn runs so owner intervention can cancel.
     await db.commit()
     try:
-        out = await dialogue.handle_turn(inp, SqlCatalogue(db), groq_interpret, **planner_kwargs())
+        out = await dialogue.handle_turn(inp, catalogue, groq_interpret, **planner_kwargs())
     except Exception as exc:  # noqa: BLE001
         # Never send a half-turn; the bridge stays silent. Log the type only, never content.
         logger.warning("WhatsApp dialogue turn failed: %s", type(exc).__name__)
@@ -674,9 +762,7 @@ async def event(body: Event, db: Db):
     await db.rollback()  # Drop catalogue snapshot before rechecking controls.
     await conversation_lock(db, contact_id)
     db.expire_all()
-    session = await db.get(WhatsAppConversation, contact_id)
-    config = await settings(db)
-    contact = await db.get(WhatsAppTestContact, contact_id)
+    contact, config, session = await locked_rows(db, contact_id)
     if (
         not session
         or session.revision != revision
@@ -695,6 +781,8 @@ async def event(body: Event, db: Db):
         session.state = out.stage
         session.context = out.state.model_dump(mode="json")
     if not out.reply:
+        # A deliberate silence answers the message: never merge it into a later turn.
+        mark_bot_turn(session, body.message_id, False)
         await db.commit()
         return {}
     reply = (handover_reply(out, body.text) if handover else out.reply)[:4000]
@@ -1053,7 +1141,8 @@ class RefIn(BaseModel):
 
 class Delivery(Permit):
     message_id: str | None = Field(default=None, max_length=150)
-    status: Literal["sent", "failed"]
+    # The bridge reports a stale reply it dropped as "failed"; "skipped" is accepted too.
+    status: Literal["sent", "failed", "skipped"]
     # Sent by newer bridges only; older payloads validate without it.
     references: list[RefIn] = Field(default_factory=list, max_length=4)
 
@@ -1232,13 +1321,14 @@ async def simulate(body: SimulateIn, response: Response):
         if shop:
             async with get_sessionmaker()() as db:
                 try:
-                    if body.contact_id is not None:
-                        inp = replace(inp, customer_requests=await customer_requests(db, body.contact_id))
-                    out = await dialogue.handle_turn(inp, SqlCatalogue(db), groq_interpret, **planner_kwargs())
+                    catalogue = MemoCatalogue(SqlCatalogue(db))
+                    if body.contact_id is not None and (body.returning or rules.order_status_question(body.text)):
+                        inp = replace(inp, customer_requests=await customer_requests(db, body.contact_id, catalogue))
+                    out = await dialogue.handle_turn(inp, catalogue, groq_interpret, **planner_kwargs())
                 finally:
                     await db.rollback()  # read-only
         else:
-            out = await dialogue.handle_turn(inp, synthetic_catalogue(), groq_interpret, **planner_kwargs())
+            out = await dialogue.handle_turn(inp, MemoCatalogue(synthetic_catalogue()), groq_interpret, **planner_kwargs())
     messages.append(incoming)
     shown = out.shown_product_ids[:3]
     colour = shown_colour(out)

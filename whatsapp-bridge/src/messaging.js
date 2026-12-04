@@ -76,7 +76,7 @@ export class Messaging {
     Object.assign(this, { socket, api, sentIds, makeMessageId, now, schedule, cancel });
     this.config = { enabled: false, self_chat: false, contacts: [] };
     this.allowedJids = new Set(); this.configAt = 0; this.closed = false; this.ready = false;
-    this.queues = new Map(); this.seen = new Set(); this.refreshing = null;
+    this.queues = new Map(); this.waiting = new Map(); this.raw = new WeakMap(); this.seen = new Set(); this.refreshing = null;
     this.upsert = (event) => { void this.ingest(event).catch(() => {}); };
     this.history = (event) => { void this.ingest({ messages: event.messages ?? [], type: 'history' }).catch(() => {}); };
   }
@@ -144,6 +144,7 @@ export class Messaging {
       if (!text || !timestamp) continue;
       const event = { message_id: key.id, chat_jid: chat, sender_phone: phone, text, timestamp,
         from_me: key.fromMe === true, source, bot_echo: false, self_chat: self, ...messageContext(message) };
+      this.raw.set(event, message);
       const rows = grouped.get(chat) ?? []; rows.push(event);
       rows.sort((a, b) => a.timestamp - b.timestamp || a.message_id.localeCompare(b.message_id));
       if (rows.length > 10) rows.shift();
@@ -155,8 +156,18 @@ export class Messaging {
       this.seen.add(id); if (this.seen.size > 2000) this.seen.delete(this.seen.values().next().value);
       // An owner's genuine response must cancel an AI job without waiting behind it.
       if (event.from_me && !event.self_chat && source === 'live') return this.process(event);
+      // Count live customer messages still waiting behind a running job, so a slower reply to an
+      // earlier message is not delivered after the customer has already moved on.
+      const counted = source === 'live';
+      if (counted) this.waiting.set(chat, (this.waiting.get(chat) ?? 0) + 1);
       const previous = this.queues.get(chat) ?? Promise.resolve();
-      const next = previous.catch(() => {}).then(() => this.process(event));
+      const next = previous.catch(() => {}).then(() => {
+        if (counted) {
+          const left = (this.waiting.get(chat) ?? 1) - 1;
+          if (left > 0) this.waiting.set(chat, left); else this.waiting.delete(chat);
+        }
+        return this.process(event);
+      });
       this.queues.set(chat, next);
       return next.finally(() => { if (this.queues.get(chat) === next) this.queues.delete(chat); });
     })));
@@ -173,12 +184,21 @@ export class Messaging {
     if (typeof result.reply !== 'string' || !result.reply.trim() || result.reply.length > 8000 || typeof result.reply_token !== 'string' || !result.reply_token) return;
     let messageId, textSent = false;
     const references = [];
+    if (this.waiting.get(event.chat_jid) > 0) {
+      // A newer customer message is queued for this chat: its own reply supersedes this stale one.
+      try { await this.api('delivery', { reply_token: result.reply_token, chat_jid: event.chat_jid, status: 'failed', references }); } catch { /* Sanitized status only. */ }
+      return;
+    }
     try {
+      // The permit is per reply token, so one check covers the text and its product photos.
       if (!await this.permit(event, result.reply_token)) return;
       messageId = this.makeMessageId(this.socket.user?.id);
       await this.sentIds.add(event.chat_jid, messageId);
       if (this.closed) return;
-      const sent = await this.socket.sendMessage(event.chat_jid, { text: result.reply }, { messageId });
+      // Quote the customer's message so the question/answer pairing is visible in WhatsApp.
+      const quoted = { key: { remoteJid: event.chat_jid, id: event.message_id, fromMe: event.from_me },
+        message: this.raw.get(event)?.message ?? { conversation: event.text } };
+      const sent = await this.socket.sendMessage(event.chat_jid, { text: result.reply }, { messageId, quoted });
       if (sent?.key?.id && sent.key.id !== messageId) await this.sentIds.add(event.chat_jid, sent.key.id);
       if (!sent?.key?.id) throw new Error('Missing send acknowledgement');
       messageId = sent.key.id; textSent = true;
@@ -190,7 +210,6 @@ export class Messaging {
       for (const photo of (Array.isArray(result.images) ? result.images.slice(0, 3) : [])) {
         // Images must come from backend-generated product storage URLs, never customer/AI fetch targets.
         if (typeof photo?.url !== 'string' || photo.url.length > 4000 || !photo.url.startsWith('https://')) continue;
-        if (!await this.permit(event, result.reply_token)) break;
         const imageId = this.makeMessageId(this.socket.user?.id);
         await this.sentIds.add(event.chat_jid, imageId);
         if (this.closed) break;

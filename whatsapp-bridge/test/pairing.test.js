@@ -122,3 +122,63 @@ test('optional messaging hook reports ready state and is cleaned up on socket re
   assert.equal(closed, 1); assert.equal(f.pairing.snapshot().messaging_ready, false);
   assert.equal(f.pairing.snapshot().auto_replies_enabled, false);
 });
+
+const close = (socket, statusCode) => socket.ev.emit('connection.update', { connection: 'close', lastDisconnect: { error: { output: { statusCode } } } });
+test('QR-paired session (registered=false, me.id set) reconnects after 428 without showing a QR', async () => {
+  const f = fixture(); await f.pairing.connect(); await f.pairing.starting;
+  f.sockets[0].authState.creds.me = { id: '919000000000:1@s.whatsapp.net' };
+  close(f.sockets[0], 428); await tick();
+  assert.equal(f.pairing.snapshot().status, 'reconnecting');
+  assert.equal(f.pairing.snapshot().qr_data_url, null);
+  f.timers.at(-1).fn(); await f.pairing.starting;
+  assert.equal(f.calls.length, 2); assert.equal(f.calls[1].reset, false);
+});
+test('a paired session keeps reconnecting past five failures with backoff capped at 60 s', async () => {
+  const delays = [];
+  const f = fixture(); await f.pairing.connect(); await f.pairing.starting;
+  f.pairing.schedule = (fn, ms) => { delays.push(ms); const timer = { fn }; f.timers.push(timer); return timer; };
+  for (let n = 0; n < 8; n++) {
+    const socket = f.sockets.at(-1); socket.authState.creds.me = { id: '919000000000:1@s.whatsapp.net' };
+    close(socket, n % 2 ? 503 : undefined); await tick();
+    assert.equal(f.pairing.snapshot().status, 'reconnecting');
+    f.timers.at(-1).fn(); await f.pairing.starting;
+  }
+  assert.equal(f.pairing.snapshot().status, 'reconnecting');
+  assert.deepEqual(delays, [2000, 4000, 8000, 16000, 32000, 60000, 60000, 60000]);
+  assert.equal(f.calls.length, 9);
+});
+test('reconnect open() failures retry with backoff instead of ending in error', async () => {
+  let fail = false;
+  const f = fixture(); const create = f.pairing.createSocket;
+  f.pairing.createSocket = async (options) => { if (fail) throw new Error('offline'); return create(options); };
+  await f.pairing.connect(); await f.pairing.starting;
+  f.sockets[0].authState.creds.me = { id: '919000000000:1@s.whatsapp.net' };
+  close(f.sockets[0], 408); await tick();
+  fail = true; f.timers.at(-1).fn(); await f.pairing.starting;
+  assert.equal(f.pairing.snapshot().status, 'reconnecting');
+  fail = false; f.timers.at(-1).fn(); await f.pairing.starting;
+  assert.equal(f.sockets.length, 2);
+  f.sockets[1].ev.emit('connection.update', { connection: 'open' }); await tick();
+  assert.equal(f.pairing.snapshot().status, 'connected');
+});
+test('logout (401) of a paired session is terminal; replaced (440) is not retried', async () => {
+  const f = fixture(); await f.pairing.connect(); await f.pairing.starting;
+  f.sockets[0].authState.creds.me = { id: '919000000000:1@s.whatsapp.net' };
+  close(f.sockets[0], 401); await tick();
+  assert.equal(f.pairing.snapshot().status, 'logged_out'); assert.equal(f.timers.length, 0);
+  const g = fixture(); await g.pairing.connect(); await g.pairing.starting;
+  g.sockets[0].authState.creds.me = { id: '919000000000:1@s.whatsapp.net' };
+  close(g.sockets[0], 440); await tick();
+  assert.equal(g.pairing.snapshot().status, 'error'); assert.equal(g.timers.length, 0);
+});
+test('a failed credential save is retried without dropping the connected socket', async () => {
+  let saves = 0;
+  const f = fixture(); const create = f.pairing.createSocket;
+  f.pairing.createSocket = async (options) => { const r = await create(options); return { ...r, saveCreds: async () => { if (++saves === 1) throw new Error('disk'); } }; };
+  await f.pairing.connect(); await f.pairing.starting;
+  f.sockets[0].ev.emit('connection.update', { connection: 'open' }); await tick();
+  f.sockets[0].ev.emit('creds.update', {}); await tick();
+  assert.equal(f.pairing.snapshot().status, 'connected');
+  f.timers.at(-1).fn(); await tick();
+  assert.equal(saves, 2); assert.equal(f.pairing.snapshot().status, 'connected');
+});

@@ -16,7 +16,7 @@ from typing import Any
 
 from sqlalchemy import Select, and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import joinedload, selectinload
 
 from app.models import Brand, Colour, ColourSize, Model, StockOption
 from app.palette import normalize_size
@@ -40,12 +40,14 @@ def _name(option: Any) -> str | None:
 
 
 def _load_options():
-    """Everything facts_from_model reads, loaded eagerly (async sessions cannot lazy-load)."""
+    """Everything facts_from_model reads, loaded eagerly (async sessions cannot lazy-load).
+    Three statements per query: models joined with brand/audience/category (many-to-one, no row
+    multiplication), colours joined with their sizes (a handful of rows per colour), photos."""
     return (
-        selectinload(Model.brand),
-        selectinload(Model.audience),
-        selectinload(Model.category),
-        selectinload(Model.colours).selectinload(Colour.sizes),
+        joinedload(Model.brand),
+        joinedload(Model.audience),
+        joinedload(Model.category),
+        selectinload(Model.colours).joinedload(Colour.sizes),
         selectinload(Model.colours).selectinload(Colour.photos),
     )
 
@@ -457,6 +459,52 @@ class SqlCatalogue:
             .limit(SQL_CANDIDATES)
         )
         return sum(1 for p in await self._facts(query) if _incomplete(p, f))
+
+
+# --- Per-turn memo ---------------------------------------------------------------------------
+
+
+class MemoCatalogue:
+    """Wraps a catalogue for one turn: each product id is fetched at most once, each search
+    (by filters) and incomplete-match count runs at most once. Search results also fill the
+    product cache. Same protocol as the wrapped catalogue; nothing is ever written, so caching
+    within a turn cannot hide a change the turn itself made."""
+
+    def __init__(self, inner: Catalogue):
+        self.inner = inner
+        self._facts: dict[int, ProductFacts | None] = {}  # None = looked up, not found
+        self._searches: dict[str, tuple[int, list[ProductFacts]]] = {}  # key -> (asked limit, results)
+        self._incomplete: dict[str, int] = {}
+
+    @staticmethod
+    def _key(f: Filters) -> str:
+        return f.model_dump_json()
+
+    async def search(self, f: Filters, limit: int = 3) -> list[ProductFacts]:
+        key = self._key(f)
+        cached = self._searches.get(key)
+        # Results for a smaller limit are a prefix of a larger one; a short answer is complete.
+        if cached is None or (limit > cached[0] and len(cached[1]) >= cached[0]):
+            asked = max(limit, SQL_CANDIDATES)  # the SQL query reads SQL_CANDIDATES rows anyway
+            found = await self.inner.search(f, asked)
+            self._searches[key] = cached = (asked, list(found))
+            for p in found:
+                self._facts[p.id] = p
+        return cached[1][:limit]
+
+    async def get(self, ids: Sequence[int]) -> list[ProductFacts]:
+        missing = list(dict.fromkeys(i for i in ids if i not in self._facts))
+        if missing:
+            found = {p.id: p for p in await self.inner.get(missing)}
+            for i in missing:
+                self._facts[i] = found.get(i)
+        return [p for p in (self._facts[i] for i in ids) if p is not None]
+
+    async def incomplete_matches(self, f: Filters) -> int:
+        key = self._key(f)
+        if key not in self._incomplete:
+            self._incomplete[key] = await self.inner.incomplete_matches(f)
+        return self._incomplete[key]
 
 
 # --- Fixtures -------------------------------------------------------------------------------

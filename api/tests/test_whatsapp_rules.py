@@ -164,7 +164,7 @@ def test_is_owner_request(text, expected):
         ("Hi need hoodie", None),
         ("Hi, blue hoodie XL", None),
         ("good", None),
-        ("no thanks", None),
+        ("no thanks", "thanks"),  # a polite closing
         ("ok", None),
     ],
 )
@@ -455,3 +455,35 @@ def test_owner_request_short_message_with_owner_word():
     assert is_owner_request("owner number ivvu bro")
     assert is_owner_request("anna owner tho matladali")
     assert not is_owner_request("owner, what is the price of the hoodie")
+
+
+# ---------------------------------------------------------------- quantity answers / closing
+
+
+@pytest.mark.parametrize("text, n", [("10 quantity", 10), ("10 qty", 10), ("qty 10", 10), ("10 pcs", 10),
+                                     ("10 pieces", 10), ("i want 10", 10), ("give me 3", 3), ("2", 2)])
+def test_quantity_answers(text, n):
+    from app.whatsapp_rules import quantity_in
+
+    assert quantity_in(text, answer=True) == n
+
+
+@pytest.mark.parametrize("text", ["white 32 kavali", "32 waist", "M size", "blue shirt"])
+def test_quantity_not_read_from_sizes(text):
+    from app.whatsapp_rules import quantity_in
+
+    assert quantity_in(text, answer=True) is None
+    assert quantity_in(text) is None
+
+
+@pytest.mark.parametrize("text", ["That's it thank you", "that's it", "thats it", "nothing", "no thanks",
+                                  "no thank you", "ok bye", "inka emi vaddu", "chaalu", "ఇంకేమీ వద్దు",
+                                  "సరిపోతుంది"])
+def test_closing_phrases_are_thanks(text):
+    assert greeting_or_thanks(text) == "thanks"
+
+
+@pytest.mark.parametrize("text", ["no", "vaddu", "emi", "inka emi", "inka emi undi", "2 chalu", "it",
+                                  "nothing in blue?", "bye the way shirt"])
+def test_not_closing(text):
+    assert greeting_or_thanks(text) is None

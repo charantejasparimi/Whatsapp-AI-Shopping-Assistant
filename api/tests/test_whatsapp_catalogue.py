@@ -205,7 +205,8 @@ def test_sql_escapes_like_wildcards():
 
 def test_sql_minimal():
     sql = compiled(Filters())
-    assert "price <=" not in sql and "brands" not in sql
+    # brands is joined for loading (brands_1); no brand *filter* without a brand.
+    assert "price <=" not in sql and "brands.name_en ILIKE" not in sql
     assert "colour_sizes.qty > 0" in sql
 
 

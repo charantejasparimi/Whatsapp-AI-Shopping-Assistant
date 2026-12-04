@@ -476,7 +476,7 @@ def test_simulator_shop_reads_the_contacts_requests(sim, monkeypatch):
     found = ({"kind": "order", "status": "new", "title": "Hoodie", "colour": "Blue", "size": "M",
               "quantity": 2, "price": 799.0, "created_at": "2026-12-04T12:00:00+00:00"},)
 
-    async def fake_requests(db, contact_id):
+    async def fake_requests(db, contact_id, catalogue=None):
         asked.append(contact_id)
         return found
 
@@ -484,7 +484,9 @@ def test_simulator_shop_reads_the_contacts_requests(sim, monkeypatch):
     monkeypatch.setattr(agent, "SqlCatalogue", lambda db: None)
     monkeypatch.setattr(agent, "customer_requests", fake_requests)
     prev = {"stage": "idle", "state": {}, "messages": []}
-    turn(sim, "hi", prev, catalogue="shop", contact_id=7)
-    assert asked == [7] and sim.seen[-1].customer_requests == found and rolled
-    turn(sim, "hi", prev, catalogue="shop")  # no contact: nothing read
+    turn(sim, "hi", prev, catalogue="shop", contact_id=7)  # not an order-status question: not read
+    assert asked == [] and sim.seen[-1].customer_requests == () and rolled
+    turn(sim, "naa order emaindi", prev, catalogue="shop", contact_id=7)
+    assert asked == [7] and sim.seen[-1].customer_requests == found
+    turn(sim, "naa order emaindi", prev, catalogue="shop")  # no contact: nothing read
     assert asked == [7] and sim.seen[-1].customer_requests == ()

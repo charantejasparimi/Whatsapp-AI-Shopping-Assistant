@@ -50,6 +50,8 @@ from app.whatsapp_replies import (
     t,
 )
 from app.whatsapp_rules import (
+    _QTY_FILLER,
+    _QTY_WORDS,
     _bare_media,
     bargain_request,
     both_request,
@@ -66,6 +68,7 @@ from app.whatsapp_rules import (
     is_acknowledgement,
     is_affirmative,
     is_caption,
+    is_closing,
     is_negative,
     is_owner_request,
     media_kind,
@@ -627,10 +630,21 @@ async def _resume_answer(
 async def _quantity_answer(
     text: str, state: DialogueState, catalogue: Catalogue, lang: Language
 ) -> DialogueOutput | None:
-    """The answer to "Enni kavali?": a count ("2", "rendu", "2 pieces", "x2"), "haa" = one."""
+    """The answer to "Enni kavali?": a count ("2", "rendu", "2 pieces", "x2"), "haa" = one.
+    A size or colour said now ("L", "M size 10 quantity", "blue") changes the order's variant:
+    with a count it summarises, without one it asks the quantity again for the new variant."""
     pending = state.pending
     if pending is None or pending.kind != "quantity" or state.selected is None:
         return None
+    if is_closing(text):
+        new = state.model_copy(deep=True)
+        new.pending, new.expect = None, None
+        return _out(t("thanks", lang), "assistant", new, "thanks", "rule")
+    slots = _slot_words(text, answer=True)
+    if slots is not None and (slots[0] or slots[1]):
+        size, colour, qty = slots
+        return await _purchase_finish(state, catalogue, lang, state.selected, size=size or pending.size,
+                                      colour=colour or state.selected_colour, quantity=qty)
     if is_negative(text):
         new = state.model_copy(deep=True)
         new.pending = None
@@ -1388,8 +1402,11 @@ async def _pending_answer(
                     opts = [colour_name(v.colour_key, lang) for v in p.available() if v.colour_key != "untagged"]
                     reply = t("ask_colour_simple", lang, options=_joined(list(dict.fromkeys(opts))))
                 return _out(reply, "assistant", new, "select", "rule", shown_product_ids=[p.id])
-        if is_owner_request(text) or yes or size or colour or len(norm(text).split()) <= 3:
-            qty = quantity_in(text) or pending.quantity
+        slots = _slot_words(text, answer=True)
+        if is_owner_request(text) or yes or size or colour or len(norm(text).split()) <= 3 or slots:
+            # "M size i want 10 quantity": the count beside the size; a bare "32" stays a size.
+            said_qty = slots[2] if slots and (slots[0] or slots[1]) else None
+            qty = said_qty or quantity_in(text) or pending.quantity
             if pending.field == "colour" and size is None:
                 size = pending.size
             return await _purchase_finish(state, catalogue, lang, state.selected, size=size, colour=colour,
@@ -2865,9 +2882,39 @@ def _sync_expect(out: DialogueOutput) -> None:
 # ---- deterministic gate -------------------------------------------------------------------
 
 
-def _plain_answer(text: str) -> bool:
-    """yes / no / ok / a bare size, colour or position: answerable without the planner."""
+def _slot_words(text: str, answer: bool = False) -> tuple[str | None, str | None, int | None] | None:
+    """"M size i want 10 quantity" / "blue L 2 pieces": up to six words, each a size, a colour, a
+    count or filler -> (size, colour, quantity), at least one found. None for anything else
+    ("teal M teesukuntanu" is an order the planner reads). Digits are counts here; a bare waist
+    size ("32") is left to the callers' own size checks."""
+    words = norm(text).split()
+    if not words or len(words) > 6:
+        return None
+    size = colour = None
+    rest: list[str] = []
+    for w in words:
+        if w in _ANSWER_FILLER or w in _QTY_FILLER or w in _QTY_WORDS or w.isdigit():
+            rest.append(w)
+        elif (s := size_in(w)) is not None and size in (None, s):
+            size = s
+        elif (c := colour_in(w)) is not None and c != "untagged" and colour in (None, c):
+            colour = c
+        else:
+            return None
+    qty_words = [w for w in rest if w not in _ANSWER_FILLER or w in _QTY_FILLER]
+    qty = quantity_in(" ".join(qty_words), answer=answer) if qty_words else None
+    if size is None and colour is None and qty is None:
+        return None
+    return size, colour, qty
+
+
+def _plain_answer(text: str, pending_kind: str | None = None) -> bool:
+    """yes / no / ok / a bare size, colour or position: answerable without the planner. While an
+    order question is open (size/colour before the summary, or the quantity), also a short
+    "M size i want 10 quantity"."""
     if is_affirmative(text) or is_negative(text) or is_acknowledgement(text) or photo_yes(text):
+        return True
+    if pending_kind in ("owner_offer", "quantity") and _slot_words(text, answer=True) is not None:
         return True
     words = norm(text).split()
     if not words or len(words) > 3:
@@ -2966,6 +3013,8 @@ async def _gate(
     if kind == "greeting":
         return _out(t("greeting_active", lang), "assistant", unchanged, "greeting", "rule")
     if kind == "thanks":
+        if is_closing(text):  # "that's it" / "nothing" / "ok bye": no open question is left behind
+            unchanged.pending, unchanged.expect = None, None
         return _out(t("thanks", lang), "assistant", unchanged, "thanks", "rule")
     info = _shop_questions(text, original, lang, min_topics=1) if _pure_shop_question(text) else None
     if info is not None:
@@ -2975,7 +3024,8 @@ async def _gate(
         return _out(phone, "assistant", unchanged, "policy", "rule")
     if _asks_for_number(text):
         return _handover(unchanged, lang)
-    if (state.pending or state.expect) and _plain_answer(text):
+    pending_now = state.pending or _pending_from_expect(state.expect, state)
+    if (state.pending or state.expect) and _plain_answer(text, pending_now.kind if pending_now else None):
         out = await _expect_answer(inp, state, original, catalogue, lang, quote_kind, quote_ids)
         if out is not None:
             return out

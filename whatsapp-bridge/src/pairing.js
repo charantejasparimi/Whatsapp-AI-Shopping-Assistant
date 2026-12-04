@@ -38,19 +38,34 @@ export class Pairing {
     }
     this.qr = null; this.expires = null;
   }
-  async open(reset = false) {
+  // Saved sessions retry transient failures indefinitely; only logout/replacement/bad-session stop.
+  scheduleReconnect() {
+    this.stopSocket();
+    this.status = 'reconnecting'; this.error = null;
+    const delay = Math.min(2000 * 2 ** Math.min(this.attempts++, 10), 60_000);
+    const nextGeneration = this.generation;
+    this.timer = this.schedule(() => {
+      this.timer = null;
+      if (nextGeneration === this.generation) this.starting = this.open(false, true);
+    }, delay);
+    this.timer?.unref?.();
+  }
+  async open(reset = false, retrying = false) {
     const generation = this.generation;
     try {
       const { socket, saveCreds } = await this.createSocket({ reset });
       if (generation !== this.generation) { socket.end(new Error('superseded')); return; }
       this.socket = socket;
-      socket.ev.on('creds.update', () => {
+      const save = (attempt = 0) => {
         if (generation !== this.generation) return;
         Promise.resolve().then(saveCreds).catch(() => {
+          // Keep the live socket; retry the write with backoff instead of abandoning the session.
           if (generation !== this.generation) return;
-          this.stopSocket(); this.status = 'error'; this.error = 'connection_failed';
+          const timer = this.schedule(() => save(attempt + 1), Math.min(1000 * 2 ** Math.min(attempt, 6), 60_000));
+          timer?.unref?.();
         });
-      });
+      };
+      socket.ev.on('creds.update', () => save());
       socket.ev.on('connection.update', (event) => {
         void this.update(event, generation, socket).catch(() => {
           if (generation !== this.generation) return;
@@ -64,6 +79,7 @@ export class Pairing {
       }
     } catch {
       if (generation !== this.generation) return;
+      if (retrying) { this.scheduleReconnect(); return; }
       this.stopSocket(); this.status = 'error'; this.error = 'connection_failed';
     }
   }
@@ -82,7 +98,9 @@ export class Pairing {
     }
     if (event.connection === 'close') {
       const code = event.lastDisconnect?.error?.output?.statusCode;
-      const registered = socket.authState?.creds?.registered;
+      // Baileys sets creds.registered only for pairing-code logins; a QR-paired session has creds.me.
+      const creds = socket.authState?.creds;
+      const paired = creds?.registered === true || typeof creds?.me?.id === 'string' && creds.me.id.length > 0;
       this.stopSocket();
       if ([401, 500].includes(code)) {
         this.status = 'logged_out'; this.error = 'logged_out'; this.phone = null; return;
@@ -90,21 +108,11 @@ export class Pairing {
       if ([403, 440, 411].includes(code)) {
         this.status = 'error'; this.error = 'connection_failed'; this.phone = null; return;
       }
-      if (!registered && code !== 515 && this.offeredQR) {
+      if (!paired && code !== 515 && this.offeredQR) {
         this.status = 'disconnected'; this.error = 'qr_expired'; this.phone = null; return;
       }
-      if ((registered || code === 515) && this.attempts < 5) {
-        this.status = 'reconnecting'; this.error = null;
-        const delay = Math.min(2000 * 2 ** this.attempts++, 30_000);
-        const nextGeneration = this.generation;
-        this.timer = this.schedule(() => {
-          this.timer = null;
-          if (nextGeneration === this.generation) this.starting = this.open();
-        }, delay);
-        this.timer?.unref?.();
-      } else {
-        this.status = 'error'; this.error = 'connection_failed'; this.phone = null;
-      }
+      if (paired || code === 515) this.scheduleReconnect();
+      else { this.status = 'error'; this.error = 'connection_failed'; this.phone = null; }
     }
   }
   close() { this.stopSocket(); this.status = 'disconnected'; }

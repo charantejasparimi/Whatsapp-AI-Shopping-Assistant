@@ -270,6 +270,30 @@ _THANKS_WORDS = {
 }
 _GREETING_FILLER = _BASE_FILLER | {"there", "all", "everyone", "good", "you", "u", "so", "much", "very",
                                    "a", "lot", "ok", "okay", "sare", "andi", "again", "and"}
+# Closing a chat: "that's it", "nothing", "ok bye", "chaalu", "సరిపోతుంది". Each core word means
+# "done" on its own; "inka emi vaddu" / "ఇంకేమీ వద్దు" (nothing more) is checked as a phrase.
+_CLOSING_WORDS = {"thats", "nothing", "bye", "byee", "byebye", "tata", "chaalu", "chalu", "saripotundi",
+                  "saripothundi", "saripoyindi", "సరిపోతుంది", "చాలు", "బై"}
+_CLOSING_FILLER = _GREETING_FILLER | _THANKS_WORDS | {"it", "is", "all", "else", "no", "nope", "for", "now",
+                                                      "today", "that", "inka", "ika", "ఇంక", "ఇంకా"}
+_NOTHING_MORE = {"emi", "emee", "em", "yemi", "emiyu", "edi", "ఏమీ", "ఏం", "ఇంకేమీ", "ఇంకేం"}
+
+
+def is_closing(text: str | None) -> bool:
+    """"that's it", "thats it thank you", "nothing", "no thanks", "ok bye", "inka emi vaddu",
+    "chaalu", "ఇంకేమీ వద్దు", "సరిపోతుంది": the customer is done for now."""
+    toks = _tokens(text)
+    if not toks:
+        return False
+    if _only(toks, lambda t: t in _CLOSING_WORDS, _CLOSING_FILLER):
+        return True
+    # "no thanks" / "no thank you": a refusal that closes politely.
+    if any(t in _NO_WORDS for t in toks) and any(t in _THANKS_WORDS for t in toks) and \
+            _only(toks, lambda t: t in _THANKS_WORDS, _CLOSING_FILLER | _NO_WORDS):
+        return True
+    # "inka emi vaddu" / "ఇంకేమీ వద్దు": nothing (more) + a no-word.
+    return any(t in _NOTHING_MORE for t in toks) and any(t in _NO_WORDS for t in toks) and \
+        _only(toks, lambda t: t in _NOTHING_MORE, _CLOSING_FILLER | _NO_WORDS)
 
 
 def greeting_or_thanks(text: str | None) -> Literal["greeting", "thanks"] | None:
@@ -285,6 +309,8 @@ def greeting_or_thanks(text: str | None) -> Literal["greeting", "thanks"] | None
         return "thanks"
     if _only(toks, lambda t: t in _GREETING_WORDS, _GREETING_FILLER) and toks != ["good"]:
         return "greeting"
+    if is_closing(text):
+        return "thanks"
     return None
 
 
@@ -1132,7 +1158,7 @@ def order_status_question(text: str | None) -> bool:
 
 _QTY_UNIT = re.compile(
     r"(?:\b(?:x|qty|quantity)\s*(\d{1,3})\b)|(?:\b(\d{1,3})\s*(?:x|pcs?|pieces?|nos|numbers|items|"
-    r"sets?|jatalu|jathalu)\b)|(?:(\d{1,3})\s*(?:పీసులు|పీస్|జతలు))",
+    r"sets?|jatalu|jathalu|qty|quantity)\b)|(?:(\d{1,3})\s*(?:పీసులు|పీస్|జతలు))",
     re.IGNORECASE,
 )
 _QTY_WORDS = {
@@ -1145,7 +1171,10 @@ _QTY_WORDS = {
 _QTY_FILLER = _BASE_FILLER | {"pieces", "piece", "pcs", "pc", "only", "matrame", "chalu", "kavali", "kaavali",
                               "kavalandi", "want", "need", "nos", "of", "them", "it", "this", "idi", "idhi",
                               "ivvandi", "ivvu", "pampandi", "set", "sets", "jatalu", "items", "item", "qty",
-                              "quantity", "కావాలి", "పీసులు", "పీస్", "మాత్రమే", "చాలు", "జతలు", "x"}
+                              "quantity", "కావాలి", "పీసులు", "పీస్", "మాత్రమే", "చాలు", "జతలు", "x",
+                              # "i want 10", "give me 10", "naku 10 kavali" (answer mode only)
+                              "i", "we", "me", "give", "send", "just", "total", "naku", "naaku", "maaku",
+                              "నాకు"}
 
 
 def quantity_in(text: str | None, answer: bool = False) -> int | None:

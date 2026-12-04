@@ -15,7 +15,7 @@ async function fixture(extra = {}) {
   const socket = { ev: new EventEmitter(), user: { id: jid(own) }, sendMessage: async (chat, body, options) => {
     sent.push({ chat, body, options });
     // Socket echo can arrive before sendMessage resolves: IDs must already be known.
-    socket.ev.emit('messages.upsert', { type: 'notify', messages: [message(own, options.messageId, body.text)] });
+    socket.ev.emit('messages.upsert', { type: 'notify', messages: [message(own, options.messageId, body.text, { key: { remoteJid: chat, id: options.messageId, fromMe: true } })] });
     return { key: { id: options.messageId } };
   } };
   const api = async (route, data) => {
@@ -201,5 +201,43 @@ test('failed image transmission retains only successfully sent product reference
     const delivered = f.calls.find((x) => x.route === 'delivery').data;
     assert.equal(delivered.status, 'sent');
     assert.deepEqual(delivered.references, [{ message_id: 'bot2', product_id: 7 }]);
+  } finally { await f.close(); }
+});
+test('a stale reply is skipped when a newer customer message is already waiting in the same chat', async () => {
+  const f = await fixture();
+  const gates = [];
+  const originalApi = f.controller.api;
+  f.controller.api = async (route, data) => {
+    if (route === 'event') { await new Promise((r) => gates.push(r)); return { reply: 'Reply to ' + data.message_id, reply_token: 'token-' + data.message_id }; }
+    return originalApi(route, data);
+  };
+  try {
+    const first = f.controller.ingest({ type: 'notify', messages: [message(other, 'm1', 'Hi', { key: { remoteJid: jid(other), id: 'm1', fromMe: false } })] });
+    while (!gates.length) await new Promise((r) => setImmediate(r));
+    const second = f.controller.ingest({ type: 'notify', messages: [message(other, 'm2', 'Any red?', { key: { remoteJid: jid(other), id: 'm2', fromMe: false } })] });
+    await new Promise((r) => setImmediate(r));
+    gates.shift()(); await first;
+    while (!gates.length) await new Promise((r) => setImmediate(r));
+    gates.shift()(); await second;
+    assert.equal(f.sent.length, 1);
+    assert.equal(f.sent[0].body.text, 'Reply to m2');
+    const deliveries = f.calls.filter((x) => x.route === 'delivery').map((x) => x.data);
+    assert.deepEqual(deliveries.map((d) => [d.reply_token, d.status]), [['token-m1', 'failed'], ['token-m2', 'sent']]);
+    assert.equal(f.calls.filter((x) => x.route === 'permit').length, 1);
+    assert.equal(f.controller.waiting.size, 0);
+  } finally { await f.close(); }
+});
+test('text replies quote the customer message; photos are plain sends; one permit per reply', async () => {
+  const f = await fixture();
+  try {
+    f.reply = { reply: 'Here you go', reply_token: 'quoted', images: [{ url: 'https://example.invalid/a.jpg' }, { url: 'https://example.invalid/b.jpg' }] };
+    const input = message(other, 'cust1', 'Show me', { key: { remoteJid: jid(other), id: 'cust1', fromMe: false } });
+    await f.controller.ingest({ type: 'notify', messages: [input] });
+    assert.equal(f.sent.length, 3);
+    const quoted = f.sent[0].options.quoted;
+    assert.deepEqual(quoted.key, { remoteJid: jid(other), id: 'cust1', fromMe: false });
+    assert.deepEqual(quoted.message, { conversation: 'Show me' });
+    assert.ok(f.sent.slice(1).every((x) => x.options.quoted === undefined));
+    assert.equal(f.calls.filter((x) => x.route === 'permit').length, 1);
   } finally { await f.close(); }
 });

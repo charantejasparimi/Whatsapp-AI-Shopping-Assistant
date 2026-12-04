@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import time
 from types import SimpleNamespace
 from typing import Any, get_args
 
@@ -431,3 +432,71 @@ def test_isoquant_is_retried_once_before_groq():
     http = FakeHttp((503, {}), iso_ok(plan_json(step_json("browse"))))
     out = run(plan_turn(request(), isoquant=http))
     assert out.error is None and out.provider == "isoquant" and len(http.calls) == 2
+
+
+# --------------------------------------------------------------------------- deadline
+
+
+class SlowHttp(FakeHttp):
+    def __init__(self, delay, *responses):
+        super().__init__(*responses)
+        self.delay = delay
+
+    async def post(self, url, json=None, headers=None):
+        self.calls.append({"url": url, "json": json, "headers": headers, "started": True})
+        await asyncio.sleep(self.delay)
+        self.calls.pop()
+        return await super().post(url, json=json, headers=headers)
+
+
+class SlowGroq(FakeGroq):
+    def __init__(self, delay, *responses):
+        super().__init__(*responses)
+        self.delay = delay
+
+    async def _create(self, **kw):
+        self.calls.append(kw)  # counted when started, even if the deadline cancels it
+        await asyncio.sleep(self.delay)
+        self.calls.pop()
+        return await super()._create(**kw)
+
+
+@pytest.fixture
+def short_budget(monkeypatch):
+    monkeypatch.setattr(planner, "DEADLINE_S", 0.6)
+    monkeypatch.setattr(planner, "RETRY_SKIP_AFTER_S", 0.15)
+    monkeypatch.setattr(planner, "MIN_ATTEMPT_S", 0.05)
+
+
+def test_slow_isoquant_failure_is_not_retried(short_budget):
+    http = SlowHttp(0.2, (500, {}))
+    groq = FakeGroq(plan_json(step_json("browse")))
+    out = run(plan_turn(request(), isoquant=http, groq=groq))
+    assert len(http.calls) == 1  # first try took > RETRY_SKIP_AFTER_S: straight to the backup
+    assert out.provider == "groq" and out.plan.steps[0].action == "browse"
+
+
+def test_fast_isoquant_failure_is_retried_once(short_budget):
+    http = FakeHttp((500, {}))
+    groq = FakeGroq(plan_json(step_json("browse")))
+    out = run(plan_turn(request(), isoquant=http, groq=groq))
+    assert len(http.calls) == 2 and out.provider == "groq"
+
+
+def test_hung_providers_stop_at_the_deadline(short_budget):
+    http = SlowHttp(5, (500, {}))
+    groq = SlowGroq(5, plan_json(step_json("browse")))
+    t0 = time.perf_counter()
+    out = run(plan_turn(request(), isoquant=http, groq=groq))
+    assert time.perf_counter() - t0 < 1.0
+    assert out.plan is None and out.error == "timeout"
+    assert len(http.calls) == 1 and groq.calls == []  # Isoquant used the whole budget; no backup started
+
+
+def test_groq_backup_only_gets_the_remaining_budget(short_budget):
+    http = SlowHttp(0.3, (500, {}))  # slow failure: no retry; ~0.3 s left
+    groq = SlowGroq(1.0, plan_json(step_json("browse")))
+    t0 = time.perf_counter()
+    out = run(plan_turn(request(), isoquant=http, groq=groq))
+    assert time.perf_counter() - t0 < 1.0
+    assert len(groq.calls) == 1 and out.plan is None and out.error == "timeout" and out.provider == "groq"

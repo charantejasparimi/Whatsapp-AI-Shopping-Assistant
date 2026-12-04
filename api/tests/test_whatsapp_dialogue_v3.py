@@ -386,3 +386,98 @@ def test_search_draft_that_names_no_product_is_not_used():
     out = turn("inko shirt chupinchu", DialogueState(language="tenglish"), planner)
     assert not out.draft_used and out.shown_product_ids
     assert "no_products_named" in out.draft_problems
+
+
+# ---------------------------------------------------------------- order slots without the planner
+
+
+def two_size_catalogue() -> FixtureCatalogue:
+    """One shirt in blue and black, sizes M and L (both colours)."""
+    return FixtureCatalogue([{
+        "id": 50, "title": "Linen Shirt", "brand": "Acme", "audience": "Men", "category": "Shirts",
+        "fabric": "Linen", "price": 500,
+        "colours": [{"key": "blue", "sizes": {"M": 5, "L": 5}, "photo": "products/50/blue.jpg"},
+                    {"key": "black", "sizes": {"M": 5, "L": 5}, "photo": "products/50/black.jpg"}],
+    }])
+
+
+class Raises:
+    """A planner that must not run: records the call, then raises."""
+
+    def __init__(self):
+        self.calls = 0
+
+    async def __call__(self, req):
+        self.calls += 1
+        raise RuntimeError(f"planner called for {req.message!r}")
+
+
+def test_size_and_quantity_in_one_answer_to_the_size_question():
+    from app.whatsapp_types import Pending
+
+    planner = Raises()
+    state = DialogueState(language="en", last_results=[50], selected=50, selected_colour="blue",
+                          pending=Pending(kind="owner_offer", field="size"))
+    out = turn("M size i want 10 quantity", state, planner, cat=two_size_catalogue())
+    assert planner.calls == 0 and out.resolved_by == "rule"
+    assert "× 10" in out.reply and "M" in out.reply
+    assert out.leads[0]["kind"] == "order" and out.leads[0]["quantity"] == 10
+
+
+def test_size_and_quantity_answer_via_expect_only():
+    planner = Raises()
+    state = DialogueState(language="en", last_results=[50], selected=50, selected_colour="blue",
+                          expect=Expect(kind="order", field="size", product_ids=[50]))
+    out = turn("L 3 pieces", state, planner, cat=two_size_catalogue())
+    assert planner.calls == 0 and out.resolved_by == "rule"
+    assert "× 3" in out.reply and out.leads[0]["size_label"] == "L"
+
+
+def test_quantity_question_accepts_size_and_count_together():
+    from app.whatsapp_types import Pending
+
+    planner = Raises()
+    state = DialogueState(language="en", last_results=[50], selected=50, selected_colour="blue",
+                          pending=Pending(kind="quantity", size="M"))
+    out = turn("M size i want 10 quantity", state, planner, cat=two_size_catalogue())
+    assert planner.calls == 0 and "× 10" in out.reply
+
+
+def test_new_size_while_quantity_pending_changes_the_size_and_asks_again():
+    from app.whatsapp_types import Pending
+
+    planner = Raises()
+    state = DialogueState(language="en", last_results=[50], selected=50, selected_colour="blue",
+                          pending=Pending(kind="quantity", size="M"))
+    out = turn("L", state, planner, cat=two_size_catalogue())
+    assert planner.calls == 0
+    assert "L" in out.reply and "×" not in out.reply
+    assert out.state.pending is not None and out.state.pending.kind == "quantity" and out.state.pending.size == "L"
+    out = turn("2", out.state, planner, cat=two_size_catalogue())
+    assert "× 2" in out.reply and out.leads[0]["size_label"] == "L"
+
+
+def test_new_colour_while_quantity_pending_changes_the_colour():
+    from app.whatsapp_types import Pending
+
+    planner = Raises()
+    state = DialogueState(language="en", last_results=[50], selected=50, selected_colour="blue",
+                          pending=Pending(kind="quantity", size="M"))
+    out = turn("black", state, planner, cat=two_size_catalogue())
+    assert planner.calls == 0
+    assert out.state.selected_colour == "black"
+    assert out.state.pending is not None and out.state.pending.kind == "quantity" and out.state.pending.size == "M"
+
+
+@pytest.mark.parametrize("text", ["that's it", "thats it thank you", "nothing", "no thanks", "ok bye",
+                                  "inka emi vaddu", "chaalu", "ఇంకేమీ వద్దు", "సరిపోతుంది"])
+def test_closing_phrases_get_a_thanks_without_the_planner(text):
+    from app.whatsapp_types import Pending
+
+    for pending in (Pending(kind="quantity", size="M"), Pending(kind="owner_offer", field="size"), None):
+        planner = Raises()
+        state = DialogueState(language="en", last_results=[50], selected=50, pending=pending)
+        out = turn(text, state, planner, cat=two_size_catalogue())
+        assert planner.calls == 0 and out.resolved_by == "rule", (text, pending)
+        assert out.reply == t("thanks", "en") or out.reply == t("thanks", "te"), (text, out.reply)
+        assert out.state.pending is None

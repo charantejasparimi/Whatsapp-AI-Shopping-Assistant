@@ -58,6 +58,9 @@ from app.whatsapp_types import (
 log = logging.getLogger(__name__)
 
 TIMEOUT_S = 15
+DEADLINE_S = 20.0  # whole plan_turn budget (Isoquant, its retry, the Groq backup)
+RETRY_SKIP_AFTER_S = 8.0  # a first Isoquant try slower than this is not retried
+MIN_ATTEMPT_S = 0.5  # less budget than this left: do not start another provider call
 MAX_TOKENS = 2500  # room for the model's thinking + JSON; a cut-off reply is unreadable
 MAX_STEPS = 3
 MAX_MESSAGE = 1000
@@ -512,16 +515,37 @@ async def plan_turn(
 
     error: InterpretError | None = "no_key"
     provider = "isoquant"
+    deadline = start + DEADLINE_S
+
+    def left() -> float:
+        return deadline - time.perf_counter()
+
+    async def bounded(call) -> tuple[PlanResult | None, InterpretError | None, dict]:
+        # Every provider call shares the turn's deadline: a hung provider never holds the chat.
+        try:
+            return await asyncio.wait_for(call, timeout=max(left(), 0.001))
+        except (asyncio.TimeoutError, TimeoutError):
+            return None, "timeout", {}
+
     try:
         for n, name in enumerate(order):
+            if left() < MIN_ATTEMPT_S:
+                if error in ("no_key", None):
+                    error = "timeout"
+                log.info("whatsapp planner: deadline reached before %s", name)
+                break
             if name == "isoquant":
-                plan, err, usage = await _isoquant(req, isoquant)
-                if plan is None and err in ("timeout", "invalid_json", "provider", "schema"):
-                    # One quick retry on the paid provider before the free backup.
-                    plan, err, usage = await _isoquant(req, isoquant)
+                t0 = time.perf_counter()
+                plan, err, usage = await bounded(_isoquant(req, isoquant))
+                slow = time.perf_counter() - t0 > RETRY_SKIP_AFTER_S
+                if plan is None and err in ("timeout", "invalid_json", "provider", "schema") and not slow \
+                        and left() >= MIN_ATTEMPT_S:
+                    # One quick retry on the paid provider before the free backup (not after a slow try).
+                    plan, err, usage = await bounded(_isoquant(req, isoquant))
             else:
                 wait = rate_limit_wait if n == len(order) - 1 else 0.0
-                plan, err, usage = await _groq(req, groq, rate_limit_wait=wait)
+                wait = max(0.0, min(wait, left() - MIN_ATTEMPT_S))
+                plan, err, usage = await bounded(_groq(req, groq, rate_limit_wait=wait))
             provider = name
             if plan is not None:
                 last_usage.clear()
