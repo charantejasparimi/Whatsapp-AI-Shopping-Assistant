@@ -317,7 +317,17 @@
     "hiddenSection": "దాచినవి ({{count}})",
     "hiddenSectionHint": "ఉన్న ఐటెమ్స్‌లో ఉంటాయి, కానీ కొత్త వాటికి చూపించవు.",
     "shownToast": "మళ్ళీ చూపిస్తోంది",
-    "hiddenToast": "కొత్త వాటికి దాచబడింది"
+    "hiddenToast": "కొత్త వాటికి దాచబడింది",
+    "sizeFormat": "స్టాక్ జోడించేటప్పుడు చూపించే సైజులు",
+    "sizeMode_auto": "ఆటోమేటిక్",
+    "sizeMode_letters": "అక్షరాలు (S, M, L)",
+    "sizeMode_waist": "నడుము (28, 30…)",
+    "sizeMode_free": "ఫ్రీ సైజు",
+    "sizeFrom": "నుండి",
+    "sizeTo": "వరకు",
+    "sizePreview": "సైజు బటన్లు",
+    "sizeAutoHint": "ఆటోమేటిక్ (పేరు బట్టి)",
+    "sizeFree": "ఫ్రీ సైజు"
   },
   "newItem": {
     "photos": "ఫోటోలు",

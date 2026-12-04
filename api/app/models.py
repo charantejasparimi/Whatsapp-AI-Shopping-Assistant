@@ -58,6 +58,8 @@ class StockOption(Base):
     audience_id: Mapped[int | None] = mapped_column(ForeignKey("stock_options.id"))
     active: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))
     sort: Mapped[int] = mapped_column(Integer, server_default="0")
+    # Size buttons for a clothing type, in wearing order; None = automatic.
+    sizes: Mapped[list[str] | None] = mapped_column(JSONB)
 
 
 class Model(Base):

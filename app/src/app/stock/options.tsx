@@ -22,13 +22,16 @@ import { StockTabs } from '@/components/stock-tabs';
 import { TopBar } from '@/components/top-bar';
 import { Txt } from '@/components/txt';
 import { ApiError, request } from '@/lib/api';
+import { quickSizesFor } from '@/components/stock-sizes-grid';
+import { buildSizes, choiceFrom, rangeOf, sizeSummary, type SizeChoice, type SizeMode } from '@/lib/size-format';
 import { colors, fontFamily } from '@/theme';
 
 type Kind = 'audience' | 'category' | 'fabric';
-type Option = { id: number; kind: Kind; name_en: string; name_te: string | null; audience_id: number | null; active: boolean; sort: number };
-type Draft = { id?: number; name_en: string; name_te: string; audience_id: number | null };
+type Option = { id: number; kind: Kind; name_en: string; name_te: string | null; audience_id: number | null; active: boolean; sort: number; sizes?: string[] | null };
+type Draft = { id?: number; name_en: string; name_te: string; audience_id: number | null; size: SizeChoice };
 const KINDS: Kind[] = ['audience', 'category', 'fabric'];
-const emptyDraft = (): Draft => ({ name_en: '', name_te: '', audience_id: null });
+const emptyDraft = (): Draft => ({ name_en: '', name_te: '', audience_id: null, size: choiceFrom(null, '') });
+const MODES: SizeMode[] = ['auto', 'letters', 'waist', 'free'];
 
 export default function StockOptions() {
   const { t, i18n } = useTranslation();
@@ -88,6 +91,7 @@ export default function StockOptions() {
       body: {
         name_en: draft.name_en.trim(),
         name_te: draft.name_te.trim() || null,
+        ...(kind === 'category' ? { sizes: buildSizes(draft.size) } : {}),
         ...(draft.id ? {} : { kind, audience_id: kind === 'category' ? draft.audience_id : null }),
       },
     });
@@ -99,7 +103,7 @@ export default function StockOptions() {
   };
   const openEdit = (o: Option) => {
     setFailure(null);
-    setDraft({ id: o.id, name_en: o.name_en, name_te: o.name_te ?? '', audience_id: o.audience_id });
+    setDraft({ id: o.id, name_en: o.name_en, name_te: o.name_te ?? '', audience_id: o.audience_id, size: choiceFrom(o.sizes, o.name_en) });
   };
   const chooseKind = (value: Kind) => {
     setKind(value);
@@ -126,9 +130,14 @@ export default function StockOptions() {
           ) : null}
         </View>
         {o.kind === 'category' ? (
-          <View style={styles.tag}>
-            <Txt weight={600} style={styles.tagText}>
-              {audienceName(o.audience_id)}
+          <View style={{ alignItems: 'flex-end', gap: 4 }}>
+            <View style={styles.tag}>
+              <Txt weight={600} style={styles.tagText}>
+                {audienceName(o.audience_id)}
+              </Txt>
+            </View>
+            <Txt weight={600} style={[styles.sizeTag, !o.sizes?.length && { color: colors.muted }]}>
+              {sizeSummary(o.sizes, o.name_en, t('catalog.sizeFree'))}
             </Txt>
           </View>
         ) : null}
@@ -269,7 +278,7 @@ export default function StockOptions() {
         <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           <SafeAreaView edges={['bottom']} style={styles.sheet}>
             {draft ? (
-              <View style={{ gap: 14 }}>
+              <ScrollView style={{ maxHeight: 620 }} contentContainerStyle={{ gap: 14 }} keyboardShouldPersistTaps="handled">
                 <View style={styles.sheetHead}>
                   <Txt weight={700} style={{ fontSize: 19, flex: 1 }} accessibilityRole="header">
                     {t(draft.id ? 'catalog.editOption' : 'catalog.addOption')} · {t(`catalog.group_${kind}`)}
@@ -300,6 +309,14 @@ export default function StockOptions() {
                     )}
                   </View>
                 ) : null}
+                {kind === 'category' ? (
+                  <SizeEditor
+                    value={draft.size}
+                    categoryName={draft.name_en}
+                    disabled={save.isPending}
+                    onChange={(size) => setDraft({ ...draft, size })}
+                  />
+                ) : null}
                 {failure ? (
                   <Txt accessibilityRole="alert" style={{ color: colors.danger }}>
                     {failure}
@@ -315,12 +332,72 @@ export default function StockOptions() {
                     {save.isPending ? t('common.saving') : t('catalog.saveOption')}
                   </Txt>
                 </Pressable>
-              </View>
+              </ScrollView>
             ) : null}
           </SafeAreaView>
         </KeyboardAvoidingView>
       </Modal>
     </SafeAreaView>
+  );
+}
+
+function SizeEditor({ value, categoryName, disabled, onChange }: {
+  value: SizeChoice; categoryName: string; disabled: boolean; onChange: (v: SizeChoice) => void;
+}) {
+  const { t } = useTranslation();
+  const preview = buildSizes(value) ?? quickSizesFor(categoryName);
+  const range = rangeOf(value.mode);
+  const pick = (mode: SizeMode) => {
+    onChange(
+      mode === 'letters' ? { mode, from: 'S', to: '3XL' }
+        : mode === 'waist' ? { mode, from: '28', to: '40' }
+          : mode === 'auto' ? choiceFrom(null, categoryName)
+            : { mode, from: '', to: '' },
+    );
+  };
+  const chipRow = (label: string, current: string, set: (v: string) => void) => (
+    <View style={{ gap: 6 }}>
+      <Txt weight={600} style={{ fontSize: 12, color: colors.muted }}>{label}</Txt>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+        {range.map((s) => {
+          const on = s === current;
+          return (
+            <Pressable key={s} accessibilityRole="radio" accessibilityState={{ checked: on }} accessibilityLabel={`${label} ${s}`}
+              disabled={disabled} onPress={() => set(s)} style={[styles.sizeChip, on && styles.chipOn]}>
+              <Txt weight={700} style={{ fontSize: 14, color: on ? '#fff' : colors.ink }}>{s}</Txt>
+            </Pressable>
+          );
+        })}
+      </View>
+    </View>
+  );
+  return (
+    <View style={styles.sizeBox}>
+      <Txt weight={700} style={{ fontSize: 13 }}>{t('catalog.sizeFormat')}</Txt>
+      <View style={styles.chips}>
+        {MODES.map((m) => {
+          const on = value.mode === m;
+          return (
+            <Pressable key={m} accessibilityRole="radio" accessibilityState={{ checked: on }} disabled={disabled}
+              onPress={() => pick(m)} style={[styles.chip, on && styles.chipOn]}>
+              <Txt weight={600} style={{ color: on ? '#fff' : colors.stockDeep }}>{t(`catalog.sizeMode_${m}`)}</Txt>
+            </Pressable>
+          );
+        })}
+      </View>
+      {value.mode === 'letters' || value.mode === 'waist' ? (
+        <>
+          {chipRow(t('catalog.sizeFrom'), value.from, (from) => onChange({ ...value, from }))}
+          {chipRow(t('catalog.sizeTo'), value.to, (to) => onChange({ ...value, to }))}
+        </>
+      ) : null}
+      <View style={styles.preview}>
+        <Txt weight={600} style={{ fontSize: 12, color: colors.muted }}>
+          {value.mode === 'auto' ? t('catalog.sizeAutoHint') : t('catalog.sizePreview')}
+        </Txt>
+        <Txt weight={700} style={{ fontSize: 15 }}>{(preview || []).map((s) => (/^FREE/i.test(s) ? t('catalog.sizeFree') : s)).join('  ·  ')}</Txt>
+      </View>
+    </View>
   );
 }
 
@@ -356,5 +433,9 @@ const styles = StyleSheet.create({
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   chip: { minHeight: 42, borderRadius: 999, paddingHorizontal: 14, justifyContent: 'center', backgroundColor: '#fff', borderWidth: 1, borderColor: colors.border },
   chipOn: { backgroundColor: colors.stock, borderColor: colors.stock },
+  sizeTag: { fontSize: 11, color: colors.stockDeep },
+  sizeBox: { gap: 10, padding: 12, borderRadius: 14, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.line },
+  sizeChip: { minWidth: 44, minHeight: 40, paddingHorizontal: 10, borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.ground, borderWidth: 1, borderColor: colors.border },
+  preview: { gap: 2, paddingTop: 4, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
   saveBtn: { minHeight: 52, borderRadius: 14, backgroundColor: colors.stock, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
 });

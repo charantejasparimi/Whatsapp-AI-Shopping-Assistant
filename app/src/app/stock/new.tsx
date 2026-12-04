@@ -65,7 +65,7 @@ export default function NewModel() {
   const [sizesOpen, setSizesOpen] = useState(false);
   const [values, setValues] = useState<FormValues>(emptyForm);
   const stockOptions = useStockOptions();
-  const categoryName = stockOptions.data?.find((o) => o.id === values.category_id)?.name_en;
+  const category = stockOptions.data?.find((o) => o.id === values.category_id);
   const [checks, setChecks] = useState<Set<keyof FormValues>>(new Set());
   const [errors, setErrors] = useState<Partial<Record<keyof FormValues, string>>>({});
   const [failure, setFailure] = useState<string | null>(null);
@@ -577,7 +577,7 @@ export default function NewModel() {
             {sizesOpen ? (
               <View style={[styles.card, { gap: 12 }]}>
                 <StockSizesGrid
-                  quick={quickSizesFor(categoryName)}
+                  quick={category?.sizes?.length ? category.sizes : quickSizesFor(category?.name_en)}
                   rows={rows}
                   sizes={sizesBy}
                   onSetQty={setQty}

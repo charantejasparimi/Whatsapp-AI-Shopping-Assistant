@@ -317,7 +317,17 @@
     "hiddenSection": "Hidden ({{count}})",
     "hiddenSectionHint": "Still on existing items, but not offered for new listings.",
     "shownToast": "Shown again",
-    "hiddenToast": "Hidden from new listings"
+    "hiddenToast": "Hidden from new listings",
+    "sizeFormat": "Sizes shown when adding stock",
+    "sizeMode_auto": "Automatic",
+    "sizeMode_letters": "Letters (S, M, L)",
+    "sizeMode_waist": "Waist (28, 30…)",
+    "sizeMode_free": "Free size",
+    "sizeFrom": "From",
+    "sizeTo": "To",
+    "sizePreview": "Size buttons",
+    "sizeAutoHint": "Automatic (from the name)",
+    "sizeFree": "Free size"
   },
   "newItem": {
     "photos": "Photos",
