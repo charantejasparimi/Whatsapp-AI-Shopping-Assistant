@@ -527,6 +527,9 @@ class ScriptedInterpreter:
         return InterpretResult(action=TurnAction.model_validate(entry))
 
 
+AI_OFF = False  # --ai-off: every model call fails, to measure what customers get in an outage
+
+
 class LiveInterpreter:
     def __init__(self):
         self.calls = self.errors = 0
@@ -538,8 +541,13 @@ class LiveInterpreter:
     async def __call__(self, req):
         from app.whatsapp_interpreter import groq_interpret
 
+        from app.whatsapp_types import InterpretResult
+
         self.calls += 1
-        result = await groq_interpret(req, rate_limit_wait=300.0)  # measure quality, not the rate limit
+        if AI_OFF:
+            self.errors += 1
+            return InterpretResult(action=None, error="provider")
+        result = await groq_interpret(req)  # production pacing: what a real customer would get
         if result.error:
             self.errors += 1
         return result
@@ -1102,6 +1110,7 @@ def main():
     p.add_argument("--fixtures", default=str(DEFAULT_FIXTURES))
     p.add_argument("--engine-file", help="Saved module for a before/after baseline (dialogue or legacy)")
     p.add_argument("--live-ai", action="store_true", help="Use configured cloud AI on synthetic text; no WhatsApp")
+    p.add_argument("--ai-off", action="store_true", help="With --live-ai: every AI call fails (outage/fallback path)")
     p.add_argument("--self-check-only", action="store_true", help="Run adapter/catalogue guards without calling AI")
     p.add_argument("--compare-results", help="Earlier JSON results (another mode) to include beside this run")
     p.add_argument("--baseline-results", help="Earlier JSON results to render as a before/after delta table")
@@ -1109,7 +1118,12 @@ def main():
     p.add_argument("--label", default="current engine")
     p.add_argument("--output", default="/tmp/shop-whatsapp-benchmark.json")
     p.add_argument("--report", default=None, help="Markdown report path (nothing written when omitted)")
-    asyncio.run(run(p.parse_args()))
+    parsed = p.parse_args()
+    if parsed.ai_off:
+        AI_OFF = True  # noqa: F841 - module global read by LiveInterpreter
+        globals()["AI_OFF"] = True
+        parsed.live_ai = True
+    asyncio.run(run(parsed))
 
 
 if __name__ == "__main__":

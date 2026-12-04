@@ -324,12 +324,22 @@ async def groq_interpret(
 ) -> InterpretResult:
     """Interpret one turn. Never raises.
 
-    Groq first. If Groq fails or is rate limited, the backup AI answers at once (no waiting).
+    With AI_PRIMARY=isoquant (default) and an Isoquant key: Isoquant first, Groq as backup.
+    Otherwise Groq first. If Groq fails or is rate limited, the backup AI answers at once (no waiting).
     Only if the backup also fails do we wait out a Groq rate limit (up to `rate_limit_wait` s).
     `client` (AsyncGroq-like) and `backup` are injectable; an injected client means tests,
     so the configured backup is not used unless passed explicitly."""
     if backup is None and client is None:
         backup = _default_backup()
+        if backup is not None and getattr(get_settings(), "ai_primary", "isoquant") == "isoquant":
+            # Isoquant (paid, no free-tier limit) answers first; Groq is the backup.
+            start = time.perf_counter()
+            first = await backup(req)
+            if first.action is not None:
+                return first
+            second = await _groq_once(req, None, rate_limit_wait=rate_limit_wait)
+            second.latency_ms = (time.perf_counter() - start) * 1000
+            return second if second.action is not None else first
     if backup is None:
         return await _groq_once(req, client, rate_limit_wait=rate_limit_wait)
     start = time.perf_counter()

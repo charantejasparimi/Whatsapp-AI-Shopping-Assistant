@@ -38,6 +38,7 @@ class Settings(BaseSettings):
     # Backup AI for the WhatsApp assistant when Groq fails or is rate limited.
     # OpenAI-compatible; requests ask for zero data retention.
     isoquant_api_key: str | None = None
+    ai_primary: str = "isoquant"  # "isoquant" (paid) or "groq" (free tier, ~8k tokens/min)
     fallback_ai_url: str = "https://api.isoquant.ai/v1/chat/completions"
     fallback_ai_model: str = "deepseek-v4.1-flash-1017-fast"
 
