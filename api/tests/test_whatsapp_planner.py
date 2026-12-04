@@ -281,7 +281,8 @@ class FakeHttp:
 
     async def post(self, url, json=None, headers=None):
         self.calls.append({"url": url, "json": json, "headers": headers})
-        r = self.responses.pop(0)
+        # The planner retries Isoquant once; a single scripted response answers both tries.
+        r = self.responses.pop(0) if len(self.responses) > 1 else self.responses[0]
         if isinstance(r, BaseException):
             raise r
         status, body = r
@@ -424,3 +425,9 @@ def test_plan_turn_never_raises_even_if_sanitize_breaks(monkeypatch):
     monkeypatch.setattr(planner, "sanitize_plan", boom)
     out = run(plan_turn(request(), isoquant=FakeHttp(iso_ok(plan_json()))))
     assert out.plan is None and out.error == "provider"
+
+
+def test_isoquant_is_retried_once_before_groq():
+    http = FakeHttp((503, {}), iso_ok(plan_json(step_json("browse"))))
+    out = run(plan_turn(request(), isoquant=http))
+    assert out.error is None and out.provider == "isoquant" and len(http.calls) == 2

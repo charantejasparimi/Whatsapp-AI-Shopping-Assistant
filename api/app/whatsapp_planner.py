@@ -58,7 +58,7 @@ from app.whatsapp_types import (
 log = logging.getLogger(__name__)
 
 TIMEOUT_S = 15
-MAX_TOKENS = 1200
+MAX_TOKENS = 2500  # room for the model's thinking + JSON; a cut-off reply is unreadable
 MAX_STEPS = 3
 MAX_MESSAGE = 1000
 MAX_HISTORY_LINES = 10
@@ -396,7 +396,7 @@ async def _isoquant(req: PlanRequest, http: Any) -> tuple[PlanResult | None, Int
         "messages": build_plan_messages(req),
         "temperature": 0,
         "max_tokens": MAX_TOKENS,
-        "reasoning_effort": "low",
+        "reasoning_effort": getattr(s, "ai_reasoning_effort", "none") or "none",
         "response_format": {
             "type": "json_schema",
             "json_schema": {"name": "plan_result", "strict": True, "schema": PLAN_SCHEMA},
@@ -516,6 +516,9 @@ async def plan_turn(
         for n, name in enumerate(order):
             if name == "isoquant":
                 plan, err, usage = await _isoquant(req, isoquant)
+                if plan is None and err in ("timeout", "invalid_json", "provider", "schema"):
+                    # One quick retry on the paid provider before the free backup.
+                    plan, err, usage = await _isoquant(req, isoquant)
             else:
                 wait = rate_limit_wait if n == len(order) - 1 else 0.0
                 plan, err, usage = await _groq(req, groq, rate_limit_wait=wait)
