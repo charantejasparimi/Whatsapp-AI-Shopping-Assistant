@@ -124,6 +124,14 @@ class Pending(BaseModel):
     asks: int = Field(0, ge=0, le=5)
 
 
+class Expect(BaseModel):
+    """What the bot's last question waits for, so "haa"/"ok"/"M"/"2" can be resolved (v3)."""
+
+    kind: Literal["size", "colour", "which", "photo", "owner", "order", "service_field", "more"]
+    product_ids: list[int] = Field(default_factory=list, max_length=3)
+    field: str | None = Field(None, max_length=30)
+
+
 def _epoch() -> str:
     return uuid4().hex[:12]
 
@@ -144,6 +152,7 @@ class DialogueState(BaseModel):
     pending: Pending | None = None
     service: ServiceFields | None = None
     excluded: list[str] = Field(default_factory=list, max_length=5)  # categories the customer said no to
+    expect: Expect | None = None  # v3: what the last bot question waits for
 
 
 def load_state(raw: dict[str, Any] | None) -> DialogueState:
@@ -285,3 +294,71 @@ class InterpretResult:
 
 
 Interpreter = Callable[[InterpretRequest], Awaitable[InterpretResult]]
+
+
+# --------------------------------------------------------------------------- v3 planner contract
+# See docs/whatsapp-agent/v3-design.md.
+
+StepName = Literal[
+    "search", "browse", "details", "photo", "order", "compare", "cheapest", "service", "policy",
+    "owner", "language", "greeting", "thanks", "ack", "unrelated", "clarify", "answer_expect",
+]
+
+
+class Step(BaseModel):
+    action: StepName
+    filters: FilterPatch = Field(default_factory=FilterPatch)
+    product_ids: list[int] = Field(default_factory=list, max_length=3)  # only shortlist/last_results ids
+    detail_topic: DetailTopic | None = None
+    policy_topics: list[PolicyTopic] = Field(default_factory=list, max_length=4)
+    service: ServiceFields = Field(default_factory=ServiceFields)
+    language: Language | None = None  # action=language
+    answer: Literal["yes", "no"] | None = None  # action=answer_expect
+    value: str | None = Field(None, max_length=40)  # answer_expect: size/colour/position/text
+    new_request: bool = False
+
+
+class PlanResult(BaseModel):
+    steps: list[Step] = Field(min_length=1, max_length=3)
+    draft_reply: str | None = Field(None, max_length=600)
+
+
+@dataclass(frozen=True)
+class ShortItem:
+    """One shortlist line the planner sees. Facts only; never guessed."""
+
+    id: int
+    name: str
+    brand: str | None
+    category: str | None
+    price: float | None
+    stock: dict[str, list[str]]  # colour key -> in-stock sizes
+    fabric: str | None
+    has_photo: bool
+
+
+@dataclass
+class PlanRequest:
+    language: Language | None
+    stage: Stage
+    expect: dict[str, Any] | None
+    filters: dict[str, Any]
+    last_results: list[dict[str, Any]]
+    selected: dict[str, Any] | None
+    quoted: dict[str, Any] | None
+    forwarded: bool
+    recent: list[HistoryLine]
+    shortlist: list[ShortItem]
+    policies: dict[str, str]
+    message: str
+
+
+@dataclass
+class PlanOutcome:
+    plan: PlanResult | None
+    error: InterpretError | None = None
+    latency_ms: float = 0.0
+    provider: Literal["isoquant", "groq"] = "isoquant"
+
+
+Planner = Callable[[PlanRequest], Awaitable[PlanOutcome]]
