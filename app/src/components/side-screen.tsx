@@ -32,8 +32,11 @@ export function SideScreen({
   const { t } = useTranslation();
   // Stock: black -> charcoal with neon-lime accents. Orders: electric blue gradient.
   const isStock = color === colors.stock;
-  const fill = isStock ? gradients.stock : color === colors.orders ? gradients.orders : ([color, deep] as const);
-  const accent = isStock ? colors.lime : '#fff';
+  const isOrders = color === colors.orders;
+  const fill = isStock ? gradients.stock : isOrders ? gradients.orders : ([color, deep] as const);
+  // Lime on the Stock side, light blue on the Orders side (both on dark gradient headers).
+  const accent = isStock ? colors.lime : isOrders ? colors.ordersAccent : '#fff';
+  const line = isStock ? colors.lime : isOrders ? colors.orders : null;
   return (
     <SafeAreaView edges={['bottom']} style={styles.screen}>
       <LinearGradient colors={fill} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.header}>
@@ -54,7 +57,7 @@ export function SideScreen({
               <Txt weight={700} style={styles.title} accessibilityRole="header">
                 {title}
               </Txt>
-              {isStock ? <View style={styles.underline} /> : null}
+              {line ? <View style={[styles.underline, { backgroundColor: line }]} /> : null}
               {subtitle ? <Txt style={styles.subtitle}>{subtitle}</Txt> : null}
             </View>
             {action}

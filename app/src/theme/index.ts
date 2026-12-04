@@ -15,6 +15,7 @@ export const colors = {
   orders: '#2F7CF6',
   ordersDeep: '#1D5BC7',
   ordersTint: '#E3EDFE',
+  ordersAccent: '#6FA8FF', // light blue for links/text on the dark Orders header
   ok: '#1E6B45',
   danger: '#B3261E',
   dangerBg: '#FBE4E2',
@@ -23,7 +24,7 @@ export const colors = {
 // Header gradients (top-left -> bottom-right).
 export const gradients = {
   stock: ['#16181D', '#2B313B'] as const,
-  orders: ['#2F7CF6', '#1E4FB8'] as const,
+  orders: ['#16181D', '#1E3A6E'] as const, // midnight blue: black -> navy
 } as const;
 
 export type Weight = 400 | 500 | 600 | 700;

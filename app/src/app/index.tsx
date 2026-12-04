@@ -102,10 +102,10 @@ function SideCard({ href, color, deep, chips = [], Icon, title, subtitle }: Card
         style={StyleSheet.absoluteFill}
       />
       <View style={styles.cardTop}>
-        <View style={[styles.iconBox, isStock && { backgroundColor: colors.lime }]}>
+        <View style={[styles.iconBox, { backgroundColor: isStock ? colors.lime : colors.orders }]}>
           <Icon size={30} color={isStock ? colors.onLime : '#fff'} />
         </View>
-        <ChevronRight color={isStock ? colors.lime : '#fff'} />
+        <ChevronRight color={isStock ? colors.lime : colors.ordersAccent} />
       </View>
       <View>
         <Txt weight={700} style={styles.cardTitle}>
@@ -115,8 +115,8 @@ function SideCard({ href, color, deep, chips = [], Icon, title, subtitle }: Card
         {chips.length ? (
           <View style={styles.chips}>
             {chips.map((c) => (
-              <View key={c.label} style={[styles.chip, c.strong && { backgroundColor: isStock ? colors.lime : '#fff' }]}>
-                <Txt weight={c.strong ? 700 : 600} style={{ fontSize: 13, color: c.strong ? (isStock ? colors.onLime : deep) : '#fff' }}>
+              <View key={c.label} style={[styles.chip, c.strong && { backgroundColor: isStock ? colors.lime : colors.orders }]}>
+                <Txt weight={c.strong ? 700 : 600} style={{ fontSize: 13, color: c.strong ? (isStock ? colors.onLime : '#fff') : '#fff' }}>
                   {c.label}
                 </Txt>
               </View>
