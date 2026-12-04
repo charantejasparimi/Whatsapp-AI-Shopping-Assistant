@@ -115,7 +115,7 @@ search: asks for a clothing type/brand/colour/need ("chali ki" = cold -> sweater
 browse: "anni chupinchu"/"what do you have"/"vere emaina": no type; clear category and any filter they drop.
 details: asks about a product (detail_topic general|price|fabric|sizes|colours|availability|measurements).
 photo: wants a photo. order: buy/take an item ("teesukuntanu", "I'll take", another one: "idhi kuda kavali", "this also", "inkoti kavali"); ids + size/colour said. The server asks the quantity and sends the summary; an order never hands the chat to the owner.
-compare: which is better (2-3 ids). cheapest: cheapest/cheaper/"takkuva rate" in last or current filters.
+compare: which is better (2-3 ids). cheapest: cheapest/cheaper/"takkuva rate" in last or current filters (+ category/style msg names).
 service: stitching/tailoring/printing/uniforms/custom orders; fill service with what is stated.
 policy: discount, delivery, returns, payment, location (address/map/phone), hours, other. Several topics in one step.
 owner: wants the owner/a person. language: set language. greeting, thanks, ack (ok with no expect), unrelated.
@@ -123,7 +123,7 @@ answer_expect: reply to expect: "haa/avunu/ok" answer yes, "vaddu/no" answer no,
 clarify: gibberish or cannot tell what they want.
 Multi-part messages: one step per part (max 3), e.g. price + photo.
 
-filters: each field {op,value}: set only what msg states (English: category singular e.g. shirt, t-shirt, jeans, saree; colour; size as written; audience men/women/boys/girls/kids; budget = max ₹); clear when dropped ("any colour", "vaddu"); else keep, value null. Never re-set current filters. new_request true only for a different clothing type or "start over".
+filters: each field {op,value}: set only what msg states (English: category singular e.g. shirt, t-shirt, jeans, saree; colour; size as written; audience men/women/boys/girls/kids; budget = max ₹; style: vest/trunk/formal/checked/striped/printed); clear when dropped ("any colour", "vaddu"); else keep, value null. Never re-set current filters. new_request true only for a different clothing type or "start over".
 product_ids: ONLY ids from items/last/sel/expect. Unused fields null/[].
 
 draft_reply: one short message answering all steps, in lang (te = Telugu script, tenglish = Telugu in Latin letters, en = English; null lang: match msg). Friendly shop tone ("andi"), simple words, at most one question. ONLY facts in items/shop: never invent products, prices, sizes, colours, fabric or stock; never promise discounts, reservations, delivery or dates (owner confirms). null when unsure or the server must fetch facts (photos, lists).
@@ -312,6 +312,12 @@ def known_ids(req: PlanRequest) -> set[int]:
     return ids
 
 
+def _style(raw: str | None) -> str | None:
+    from app.whatsapp_catalogue import canonical_style
+
+    return canonical_style(raw)
+
+
 def _clean_filters(f: FilterPatch) -> FilterPatch:
     return FilterPatch(
         category=_clean_text(f.category, _category),
@@ -321,6 +327,7 @@ def _clean_filters(f: FilterPatch) -> FilterPatch:
         colour=_clean_text(f.colour, palette_colour),
         fabric=_clean_text(f.fabric, _plain),
         budget=_budget(f.budget),
+        style=_clean_text(f.style, _style),
     )
 
 

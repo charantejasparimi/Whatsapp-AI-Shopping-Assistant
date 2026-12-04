@@ -18,6 +18,7 @@ Safety rules kept here:
 See docs/whatsapp-agent/v2-implementation-plan.md section 4.
 """
 
+import logging
 import re
 from contextvars import ContextVar
 from dataclasses import replace as _replace
@@ -30,6 +31,7 @@ from app.whatsapp_catalogue import (
     diagnose_no_match,
     short_item,
     shortlist,
+    style_in,
 )
 from app.whatsapp_checker import check_reply
 from app.whatsapp_interpreter import sanitize
@@ -118,6 +120,7 @@ from app.whatsapp_types import (
     TurnAction,
 )
 
+_plan_log = logging.getLogger("whatsapp.plan")
 MAX_REFS = 10
 MAX_IMAGES = 3
 MAX_HISTORY = 10
@@ -1626,7 +1629,10 @@ async def _over_shown(text: str, state: DialogueState, catalogue: Catalogue, lan
     'compare both' / 'show me both' -> both lines."""
     if len(state.last_results) < 2:
         return None
-    if cheapest_question(text) and len(await _named_products(text, state, catalogue)) < 2:
+    other = {c for c in _categories_in(text) if c != state.filters.category}
+    if cheapest_question(text) and not other and not style_in(text) and len(
+            await _named_products(text, state, catalogue)) < 2:
+        # "cheapest vest" while trunks are shown is about vests: the model step searches for it.
         shown = [p for p in await _options(catalogue, list(state.last_results)) if p.price is not None
                  and not p.archived and p.available()]
         if not shown:
@@ -2469,6 +2475,32 @@ def _grounded(p: FilterPatch, text: str) -> FilterPatch:
     return out
 
 
+_INNER_STYLES = frozenset({"vest", "trunk", "brief"})
+
+
+def _text_style_patch(p: FilterPatch, text: str | None) -> FilterPatch:
+    """The style the customer's own words name ("banian", "formal shirt", "checks") wins over
+    the model's; "banian"/"trunk"/"brief" also mean the inners clothing type."""
+    out = p.model_copy(deep=True)
+    said = style_in(text)
+    if said:
+        out.style = TextPatch(op="set", value=said)
+        if said in _INNER_STYLES and out.category.op != "set":
+            out.category = TextPatch(op="set", value="inners")
+    return out
+
+
+def _text_category_patch(p: FilterPatch, text: str | None) -> FilterPatch:
+    """Style from the text, plus the one clothing type the message names when the model left it
+    out ("list every shirt in size M" must stay shirts)."""
+    out = _text_style_patch(p, text)
+    if out.category.op != "set":
+        cats = _categories_in(text)
+        if len(cats) == 1:
+            out.category = TextPatch(op="set", value=next(iter(cats)))
+    return out
+
+
 def _with_forward_note(text: str, inp: DialogueInput, lang: Language) -> str:
     return f"{t('forwarded_unverified', lang)}\n{text}" if inp.is_forwarded else text
 
@@ -2482,7 +2514,7 @@ async def _search(
     lang: Language,
     resolved_by: str,
 ) -> DialogueOutput:
-    patch = _grounded(action.filters, inp.text)
+    patch = _grounded(_text_style_patch(action.filters, inp.text), inp.text)
     if inp.is_forwarded and patch.budget.op == "set":
         patch.budget = patch.budget.model_copy(update={"op": "keep", "value": None})  # a claimed price is not a budget
     new_request = action.new_request
@@ -3086,6 +3118,8 @@ async def _call_planner(planner: Planner, req: PlanRequest) -> PlanOutcome:
             outcome.plan = sanitize_plan(outcome.plan, req)  # idempotent; guards injected planners
         except Exception:  # noqa: BLE001
             return PlanOutcome(plan=None, error="schema", latency_ms=outcome.latency_ms)
+        # Steps only (no customer text): what the model decided, for debugging odd replies.
+        _plan_log.info("plan %s", outcome.plan.model_dump_json(exclude_defaults=True, exclude={"draft_reply"}))
     return outcome
 
 
@@ -3149,26 +3183,75 @@ async def _policy_step(topics: list[str], text: str, state: DialogueState, catal
     return _out("\n".join(parts), "assistant", state, "policy", "model", shown_product_ids=shown)
 
 
-async def _cheapest_step(step: Step, state: DialogueState, catalogue: Catalogue, lang: Language) -> DialogueOutput:
-    """The cheapest in-stock product among the named ids, else the shown results, else the
-    current search."""
-    ids = step.product_ids if len(step.product_ids) >= 2 else list(state.last_results)
-    pool = await _options(catalogue, ids) if ids else await catalogue.search(
-        apply_patch(state.filters, _sets_only(step.filters), False), 10)
-    cands = [p for p in pool if p.price is not None and not p.archived and p.available()]
-    # The customer's own constraints ("under 300 for men") still apply to the candidates: an item
-    # with an unknown audience or over budget is never "the cheapest for men under ₹300".
-    wanted = apply_patch(state.filters, _sets_only(step.filters), False)
-    if not wanted.is_empty():
-        from app.whatsapp_catalogue import eligible
+def _more_request(text: str, state: DialogueState) -> bool:
+    """A next-page request for the current search: "show more", "inka chupinchu", "any more?"
+    (no other clothing type named, something already shown)."""
+    if not state.last_results or browse_clears(text):
+        return False
+    if any(c != state.filters.category for c in _categories_in(text)) or style_in(text):
+        return False
+    return browse_request(text) == "more" or bool(_MORE_ONLY.fullmatch(norm(text)))
 
-        cands = [p for p in cands if eligible(p, wanted)]
+
+_MORE_ONLY = re.compile(r"(show |any |some )?(me )?(more|inka|inkaa|inkem|next)( (please|pls|chupinchu|chupinchandi|chupu|unnaya|unnaa|undha|items|options|designs))?\??")
+_MORE_TEXT = re.compile(r"\b(more|inka|inkaa|inkem|next)\b|ఇంకా|ఇంకేం", re.IGNORECASE)
+
+
+async def _cheapest_step(
+    step: Step, state: DialogueState, catalogue: Catalogue, lang: Language, text: str = ""
+) -> DialogueOutput:
+    """The cheapest in-stock product. Named ids: the cheapest of those. A clothing type or style
+    in the message ("cheapest vest", "cheapest hoodie you have"): the whole catalogue, and the
+    reply says what it is the cheapest of. Otherwise: the shown results, else the current search."""
+    from app.whatsapp_catalogue import eligible
+    from app.whatsapp_replies import _filter_summary
+
+    patch = _sets_only(_grounded(_text_category_patch(step.filters, text), text))
+    # The model sometimes copies the answer's own facts into the filters ("cheapest vest" ->
+    # brand RKG, white, M, ₹63): only constraints the customer said count.
+    if patch.size.op == "set" and not size_in(text):
+        patch.size = TextPatch()
+    if patch.colour.op == "set" and colour_in(text) in (None, "untagged"):
+        patch.colour = TextPatch()
+    if patch.budget.op == "set" and not budget_in(text):
+        patch.budget = NumberPatch()
+    if patch.audience.op == "set" and not re.search(r"\b(men|mens|women|ladies|gents|boys|girls|kids)\b", text.lower()):
+        patch.audience = TextPatch()
+    other_type = patch.category.op == "set" and patch.category.value != state.filters.category
+    wanted = apply_patch(Filters() if other_type else state.filters, patch, other_type)
+
+    def usable(pool: list[ProductFacts]) -> list[ProductFacts]:
+        # The customer's own constraints ("under 300 for men") still apply: an item with an
+        # unknown audience or over budget is never "the cheapest for men under ₹300".
+        out = [p for p in pool if p.price is not None and not p.archived and p.available()]
+        return [p for p in out if eligible(p, wanted)] if not wanted.is_empty() else out
+
+    # A clothing type or style in the message means the whole stock, even when the model also
+    # named some shown ids ("whats the cheapest hoodie you have").
+    whole = patch.category.op == "set" or patch.style.op == "set" or not state.last_results
+    named = step.product_ids if len(step.product_ids) >= 2 and not whole else []
+    if named:
+        cands = usable(await _options(catalogue, named))
+    elif not whole:
+        cands = usable(await _options(catalogue, list(state.last_results)))
+        whole = not cands  # nothing shown fits ("cheapest one under 300"): look at the whole stock
+    if whole:
+        cands = usable(await catalogue.search(wanted, 30))
     if not cands:
+        if whole and not wanted.is_empty():
+            blocking = await diagnose_no_match(catalogue, wanted)
+            state.filters, state.last_no_match = wanted, True
+            state.pending = Pending(kind="relax", field=blocking) if blocking else None
+            return _out(render_no_match(wanted, blocking, 0, lang), "assistant", state, "search", "model")
         return _out(render_clarify("missing_item", [], lang), "assistant", state, "clarify", "model")
     p = min(cands, key=lambda x: x.price)
     state.selected, state.selected_colour, state.pending = p.id, _single_colour(p, Filters()), None
-    return _out(t("cheapest_of_shown", lang, name=_pname(p, lang), price=price(p)), "assistant", state,
-                "details", "model", shown_product_ids=[p.id])
+    if whole:
+        state.filters = wanted
+        reply = t("cheapest_in", lang, summary=_filter_summary(wanted, lang), name=_pname(p, lang), price=price(p))
+    else:
+        reply = t("cheapest_of_shown", lang, name=_pname(p, lang), price=price(p))
+    return _out(reply, "assistant", state, "details", "model", shown_product_ids=[p.id])
 
 
 async def _run_step(
@@ -3182,13 +3265,22 @@ async def _run_step(
     original.pending = None
     unchanged = original.model_copy(deep=True)
     rb = "model"
+    if a == "search" and _more_request(inp.text or "", state):
+        a = "browse"  # "show more" / "inka chupinchu" is the next page, never a fresh search
     if a == "search":
         action = TurnAction(action="search", filters=step.filters, new_request=step.new_request)
         return [await _search(action, inp, state, original, catalogue, lang, rb)]
     if a == "browse":
-        base = apply_patch(Filters(), _sets_only(step.filters), True)
-        more = expect_before is not None and expect_before.kind == "more" and expect_before.field == "browse"
-        return [await _browse(more, True, None, state, catalogue, lang, base=base)]
+        text = inp.text or ""
+        sets = _sets_only(_text_category_patch(step.filters, text))
+        more = (expect_before is not None and expect_before.kind == "more" and expect_before.field == "browse") or (
+            browse_request(text) == "more" or bool(_MORE_TEXT.search(text)))
+        other_type = sets.category.op == "set" and sets.category.value != state.filters.category
+        # "show more" / "inka chupinchu" is the next page of the same search (same clothing type);
+        # "anni"/"vere" (everything / other things) or a new type starts afresh.
+        fresh = not more or browse_clears(text) or other_type
+        base = apply_patch(Filters() if fresh else state.filters, sets, fresh)
+        return [await _browse(more and not fresh, True, None, state, catalogue, lang, base=base)]
     if a in ("details", "photo"):
         topic = "photo" if a == "photo" else (step.detail_topic or "general")
         action = TurnAction(action="details", detail_topic=topic, filters=step.filters)
@@ -3230,7 +3322,7 @@ async def _run_step(
             return [_out(render_clarify("missing_item", found, lang), "assistant", unchanged, "clarify", rb)]
         return [_compare_two(found[0], found[1], inp.text or "", state, lang)]
     if a == "cheapest":
-        return [await _cheapest_step(step, state, catalogue, lang)]
+        return [await _cheapest_step(step, state, catalogue, lang, inp.text or "")]
     if a == "service":
         action = TurnAction(action="service_enquiry", service=step.service)
         if step.service == ServiceFields() and _service_open(state):

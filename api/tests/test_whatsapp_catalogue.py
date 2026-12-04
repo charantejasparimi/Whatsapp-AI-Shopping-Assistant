@@ -193,7 +193,7 @@ def test_sql_mirrors_constraints():
     assert "colours.key = 'blue'" in sql
     assert "'2XL'" in sql and "'XXL'" in sql
     assert "stock_options.name_en" in sql
-    assert "ORDER BY models.updated_at DESC" in sql
+    assert "models.updated_at DESC" in sql and "THEN 0 ELSE 1 END" in sql  # exact clothing type first
     assert "LIMIT 20" in sql
     assert "%t-shirt%" not in sql  # coarse prefilter uses only shirt aliases
 

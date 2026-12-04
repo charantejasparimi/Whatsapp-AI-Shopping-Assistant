@@ -37,6 +37,9 @@ Stock list (Excel and PDF), a catalogue with photos (PDF), all photos (ZIP), and
 - **Every new chat** starts with a language choice: తెలుగు, English or Tenglish (Telugu in English letters). The bot then keeps to that language.
 - **Understands everyday messages** from basic and educated customers:
   - "naku jeans kavali 32 size", "chupinchu" (show me), "rendodi" (the second one), "teesukuntanu" (I'll take it)
+  - styles within a type: "banian" (vests, not trunks), "formal shirt", "checks shirt", "striped", "printed", "plain"
+  - "show more" / "inka chupinchu" (the next page of the same clothing type)
+  - "cheapest hoodie under 450" (says what it is the cheapest of)
   - swipe-replies to product photos
   - "M size i want 10 quantity"
   - "naa order emaindi" (what happened to my order?)
@@ -161,11 +164,7 @@ Database tests are **off by default**, because they write to whatever database `
   - a shared shop key or PIN before the API is public (there is no login);
   - CORS allowlist, rate limits and backups;
   - clean-up of unattached uploads.
-- **WhatsApp assistant, next fixes** (from the real-catalogue customer tests):
-  - "banian/vest" should show vests, not trunks;
-  - "formal shirt" and "checks shirt" styles;
-  - "show more" should stay in the same clothing type;
-  - "cheapest" should say which filter it used.
+- **WhatsApp assistant:** answer "which brand?" directly. The four fixes from the real-catalogue tests are done: banian/vest, formal/checks styles, "show more" within the same type, and "cheapest" naming what it searched.
 - **Owner checks:**
   - confirm the real shop phone number (+91 98765 43210 is a placeholder);
   - score about 30 Telugu and Tenglish replies for naturalness;

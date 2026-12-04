@@ -14,7 +14,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import Select, and_, func, or_, select
+from sqlalchemy import Select, and_, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload, selectinload
 
@@ -23,7 +23,7 @@ from app.palette import normalize_size
 from app.whatsapp_types import Catalogue, FilterField, Filters, ProductFacts, Variant
 
 SQL_CANDIDATES = 20  # coarse SQL bound before the exact post-filter
-RELAX_ORDER: tuple[FilterField, ...] = ("brand", "budget", "colour", "size", "audience", "fabric")
+RELAX_ORDER: tuple[FilterField, ...] = ("brand", "budget", "colour", "size", "style", "audience", "fabric")
 
 # --- Facts ----------------------------------------------------------------------------------
 
@@ -157,6 +157,92 @@ NEED_ALIASES: dict[str, set[str]] = {
 }
 
 _SPACE = re.compile(r"\s+")
+
+# --- Styles ---------------------------------------------------------------------------------
+# A style narrows a clothing type by words in the product name: "banian" = a vest (not a trunk),
+# "formal shirt", "checks shirt". canonical style -> (words customers use, title regex).
+# `strong` words name a style on their own; weak ones ("check", "lines", "plain", "print",
+# "office") only count when the same message names a clothing type, so "check stock" or
+# "plain question" never becomes a filter.
+STYLES: dict[str, tuple[set[str], set[str], str]] = {
+    # canonical: (strong words, weak words, title regex)
+    "vest": ({"vest", "vests", "banian", "banians", "baniyan", "baniyans", "banyan", "baniyanu", "sando",
+              "బనియన్", "బనియను", "బనీను", "బనీన్"}, {"sleeveless"}, r"vest|banian|baniyan|sleeveless"),
+    "trunk": ({"trunk", "trunks"}, set(), r"trunk"),
+    "brief": ({"brief", "briefs"}, set(), r"brief"),
+    "formal": ({"formal", "formals", "ఫార్మల్"}, {"office"}, r"formal"),
+    "casual": ({"casual", "casuals", "క్యాజువల్"}, set(), r"casual"),
+    "checked": ({"checked", "checkered", "chequered", "checks", "చెక్స్", "గళ్ళ", "గడుల"},
+                {"check", "gallu", "gadi", "gadulu"}, r"check(?:ed|ered|s)?|chequered"),
+    "striped": ({"striped", "stripes", "stripe", "strips", "గీతల"}, {"lines", "geethalu", "gitalu"}, r"stripe[sd]?"),
+    "printed": ({"printed", "graphic", "ప్రింటెడ్"}, {"print", "prints"}, r"print(?:ed)?|graphic"),
+    "solid": ({"solid"}, {"plain", "సాదా"}, r"solid|plain"),
+    "polo": ({"polo", "పోలో"}, {"collar"}, r"polo"),
+    "hooded": ({"hooded"}, {"hood"}, r"hood(?:ed|ie)?"),
+    "embroidered": ({"embroidered", "embroidery", "chikan"}, set(), r"embroider|chikan"),
+    "cargo": ({"cargo", "cargos"}, set(), r"cargo"),
+    "puffer": ({"puffer", "padded"}, set(), r"puffer|padded"),
+}
+STYLE_NAMES: dict[str, dict[str, str]] = {
+    "vest": {"te": "బనియన్", "tenglish": "banian"},
+    "formal": {"te": "ఫార్మల్"},
+    "checked": {"te": "చెక్స్", "tenglish": "checks"},
+    "striped": {"te": "గీతల"},
+    "printed": {"te": "ప్రింటెడ్"},
+    "solid": {"te": "ప్లెయిన్", "tenglish": "plain"},
+}
+
+
+def canonical_style(raw: str | None) -> str | None:
+    """'banian' -> 'vest', 'Checks' -> 'checked'; None for anything that is not a known style."""
+    if not raw:
+        return None
+    term = _SPACE.sub(" ", raw.strip().lower())
+    if term in STYLES:
+        return term
+    for canon, (strong, weak, _rx) in STYLES.items():
+        if term in strong or term in weak:
+            return canon
+    return None
+
+
+def style_name(style: str, lang: str | None) -> str:
+    return STYLE_NAMES.get(style, {}).get(lang or "en", style)
+
+
+def style_in(text: str | None) -> str | None:
+    """The style a customer's message names, if any. Weak words need a clothing type in the same
+    message ("checks shirt", "plain t-shirt"); strong words ("banian", "formal") stand alone."""
+    words = [w for w in re.split(r"[^\wఀ-౿-]+", (text or "").lower()) if w]
+    for w in words:
+        for canon, (strong, _weak, _rx) in STYLES.items():
+            if w in strong:
+                return canon
+    if not any(canonical_category(w) for w in words):
+        return None
+    for w in words:
+        for canon, (_strong, weak, _rx) in STYLES.items():
+            if w in weak:
+                return canon
+    return None
+
+
+def style_matches(p: ProductFacts, style: str | None) -> bool:
+    canon = canonical_style(style)
+    if not canon:
+        return True
+    rx = re.compile(r"(?<![a-z])(?:" + STYLES[canon][2] + r")", re.IGNORECASE)
+    return any(rx.search(t or "") for t in (p.title_en, p.title_te))
+
+
+def _style_sql_patterns(style: str) -> list[str]:
+    canon = canonical_style(style)
+    if not canon:
+        return []
+    stems = {"vest": ["vest", "banian", "baniyan", "sleeveless"], "checked": ["check", "chequered"],
+             "striped": ["stripe"], "printed": ["print", "graphic"], "solid": ["solid", "plain"],
+             "hooded": ["hood"], "embroidered": ["embroider", "chikan"], "puffer": ["puffer", "padded"]}
+    return [f"%{s}%" for s in stems.get(canon, [canon])]
 
 # Never fuzzy-matched to a category: colours, sizes, audiences, fabrics and everyday Tenglish /
 # English words that sit one or two letters away from an alias ("skirt"/"short" vs "shirt").
@@ -335,6 +421,8 @@ def eligible(p: ProductFacts, f: Filters) -> bool:
         return False
     if f.category and not category_matches(p, f.category):
         return False
+    if f.style and not style_matches(p, f.style):
+        return False
     return bool(p.available(f.size, f.colour))
 
 
@@ -396,6 +484,10 @@ def _base_where(f: Filters, *, audience: bool = True) -> list:
         where.append(Model.fabric.ilike(f"%{_like(f.fabric)}%", escape="\\"))
     if audience and f.audience:
         where.append(Model.audience.has(StockOption.name_en.ilike(_like(f.audience), escape="\\")))
+    if f.style:
+        patterns = _style_sql_patterns(f.style)
+        if patterns:
+            where.append(or_(*[Model.title_en.ilike(p) for p in patterns], *[Model.title_te.ilike(p) for p in patterns]))
     return where
 
 
@@ -403,8 +495,11 @@ def build_search_query(f: Filters) -> Select:
     """Coarse but bounded: every exact constraint except the word-boundary category test,
     which `eligible()` applies afterwards."""
     where = _base_where(f)
+    order: list = []
     if f.category:
-        patterns = [f"%{_like(t)}%" for t in sorted(_terms(f.category))]
+        terms = sorted(_terms(f.category))
+        patterns = [f"%{_like(t)}%" for t in terms]
+        exact = Model.category.has(or_(*[StockOption.name_en.ilike(_like(t), escape="\\") for t in terms]))
         where.append(
             or_(
                 *[Model.category.has(StockOption.name_en.ilike(p, escape="\\")) for p in patterns],
@@ -412,11 +507,14 @@ def build_search_query(f: Filters) -> Select:
                 *[Model.title_te.ilike(p, escape="\\") for p in patterns],
             )
         )
+        # Items recorded under exactly this clothing type first: "shirt" also hits T-shirts and
+        # sweatshirts by substring, and those must not fill the candidate window before real shirts.
+        order.append(case((exact, 0), else_=1))
     return (
         select(Model)
         .where(*where)
         .options(*_load_options())
-        .order_by(Model.updated_at.desc(), Model.id.desc())
+        .order_by(*order, Model.updated_at.desc(), Model.id.desc())
         .limit(SQL_CANDIDATES)
     )
 

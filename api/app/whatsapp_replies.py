@@ -340,6 +340,7 @@ TEMPLATES: dict[str, dict[Language, str]] = {
     "others_size": {"en": "other sizes", "te": "వేరే సైజులు", "tenglish": "vere sizes"},
     "others_audience": {"en": "other sections", "te": "ఇతర విభాగాలు", "tenglish": "vere sections"},
     "others_fabric": {"en": "other fabrics", "te": "వేరే ఫ్యాబ్రిక్‌లు", "tenglish": "vere fabrics"},
+    "others_style": {"en": "other designs", "te": "వేరే డిజైన్లు", "tenglish": "vere designs"},
     "others_category": {"en": "other clothing", "te": "వేరే దుస్తులు", "tenglish": "vere dresses"},
     "others_budget": {
         "en": "options above {price}",
@@ -617,6 +618,12 @@ TEMPLATES: dict[str, dict[Language, str]] = {
         "en": "Nothing cheaper than {name} ({price}) right now.",
         "te": "{name} ({price}) కంటే తక్కువ ధరలో ఇప్పుడు ఏమీ లేవు.",
         "tenglish": "{name} ({price}) kante takkuva ippudu emi levu andi.",
+    },
+    # Cheapest from a search: say what it is the cheapest of ("cheapest vest", "under ₹400").
+    "cheapest_in": {
+        "en": "Our cheapest {summary}: {name} — {price}.",
+        "te": "మా దగ్గర తక్కువ ధర {summary}: {name} — {price}.",
+        "tenglish": "Ma daggara takkuva rate {summary}: {name} — {price} andi.",
     },
     "cheapest_of_shown": {
         "en": "{name} is the cheapest — {price}.",
@@ -931,7 +938,14 @@ def _filter_summary(f: Filters, lang: Language) -> str:
         core.append(name if lang == "te" else name.lower())
     if f.brand:
         core.append(f.brand)
-    core.append(_category_name(f.category, lang) if f.category else t("summary_items", lang))
+    if f.style:
+        from app.whatsapp_catalogue import style_name
+
+        core.append(style_name(f.style, lang))
+    if f.style in ("vest", "trunk", "brief"):
+        pass  # "vest" already names the clothing type ("vest inners" reads oddly)
+    else:
+        core.append(_category_name(f.category, lang) if f.category else t("summary_items", lang))
     parts = [" ".join(core)]
     if f.audience:
         parts.append(t("summary_audience", lang, audience=audience_name(f.audience, lang)))
@@ -958,6 +972,10 @@ def _constraint(field: FilterField, f: Filters, lang: Language) -> str | None:
         return _category_name(value, lang)
     if field == "fabric":
         return fabric_name(str(value), lang)
+    if field == "style":
+        from app.whatsapp_catalogue import style_name
+
+        return style_name(str(value), lang)
     if field == "audience":
         return audience_name(str(value), lang)
     return str(value)
