@@ -31,11 +31,11 @@ ActionName = Literal[
     "unrelated",
     "unsupported_media",
 ]
-FilterField = Literal["category", "brand", "audience", "size", "colour", "fabric", "budget"]
+FilterField = Literal["category", "brand", "audience", "size", "colour", "fabric", "budget", "style"]
 DetailTopic = Literal["general", "price", "fabric", "sizes", "colours", "availability", "photo", "measurements"]
 PolicyTopic = Literal["discount", "delivery", "returns", "payment", "location", "hours", "other"]
 ClarifyReason = Literal["unclear", "ambiguous_reference", "missing_item", "other"]
-FILTER_FIELDS: tuple[str, ...] = ("category", "brand", "audience", "size", "colour", "fabric", "budget")
+FILTER_FIELDS: tuple[str, ...] = ("category", "brand", "audience", "size", "colour", "fabric", "budget", "style")
 
 
 class Filters(BaseModel):
@@ -48,6 +48,9 @@ class Filters(BaseModel):
     colour: str | None = Field(None, max_length=30)  # palette key (COLOUR_INFO)
     fabric: str | None = Field(None, max_length=40)
     budget: float | None = Field(None, gt=0, le=10_000_000)  # maximum price in rupees
+    # Style/kind words matched in the product name: "formal", "checked", "striped", "vest",
+    # "trunk", "puffer", "hooded", "polo"... (round 3: "formal shirt", "banian = vest").
+    style: str | None = Field(None, max_length=30)
 
     def is_empty(self) -> bool:
         return all(getattr(self, f) is None for f in FILTER_FIELDS)
@@ -71,6 +74,7 @@ class FilterPatch(BaseModel):
     colour: TextPatch = Field(default_factory=TextPatch)
     fabric: TextPatch = Field(default_factory=TextPatch)
     budget: NumberPatch = Field(default_factory=NumberPatch)
+    style: TextPatch = Field(default_factory=TextPatch)
 
     def all_keep(self) -> bool:
         return all(getattr(self, f).op == "keep" for f in FILTER_FIELDS)
