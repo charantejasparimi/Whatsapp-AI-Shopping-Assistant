@@ -3,9 +3,11 @@ from pathlib import Path
 
 import pytest
 
-# Without the Neon env file (CI), give settings a harmless URL; database tests then skip themselves.
-if not (Path(__file__).resolve().parents[2] / ".env.local").exists():
-    os.environ.setdefault("DATABASE_URL", "postgresql://u:p@localhost/test")
+# Database tests write to whatever DATABASE_URL points at; .env.local is the LIVE shop database.
+# They are off unless RUN_DB_TESTS=1 (ideally with DATABASE_URL set to a Neon test branch).
+if os.environ.get("RUN_DB_TESTS") != "1" or not (Path(__file__).resolve().parents[2] / ".env.local").exists():
+    os.environ["DATABASE_URL"] = "postgresql://u:p@localhost/test"
+    os.environ.pop("DATABASE_URL_UNPOOLED", None)
 
 
 def track_owned(client) -> dict[str, set[int]]:
