@@ -21,9 +21,9 @@ export type GridSizes = Record<string, { label: string; qty: number }[]>;
 const QUICK = ['S', 'M', 'L', 'XL', '2XL', '3XL'];
 // Pants are sold by waist size, not S/M/L.
 const WAIST = ['28', '30', '32', '34', '36', '38', '40'];
-const WAIST_CATEGORY = /trouser|pant|jean|track|cargo|chino|ప్యాంట్|ట్రాక్|జీన్స్/i;
+const WAIST_CATEGORY = /trouser|pant|jean|track|cargo|chino|short|ప్యాంట్|ట్రాక్|జీన్స్|షార్ట్/i;
 
-/** The quick size buttons for a clothing type: waist numbers for trousers, jeans and tracks. */
+/** The quick size buttons for a clothing type: waist numbers for trousers, jeans, tracks and shorts. */
 export function quickSizesFor(categoryName: string | null | undefined): string[] {
   return categoryName && WAIST_CATEGORY.test(categoryName) ? WAIST : QUICK;
 }
