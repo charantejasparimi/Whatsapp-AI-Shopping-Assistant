@@ -353,3 +353,13 @@ def test_accepted_draft_records_the_products_it_names():
     assert out.draft_used
     assert 7 in out.shown_product_ids
     assert out.state.selected == 7 and 7 in out.state.last_results
+
+
+def test_search_draft_cannot_name_products_the_search_excluded():
+    """'Anything under 300 for men?': item 8 has no audience, so the search drops it; a draft that
+    names it must be rejected even if the model listed it on the step."""
+    planner = Plans(plan(step("search", ids=[8, 2], audience="men", budget=300),
+                         draft="Under ₹300 we have Uncategorized Adidas Item — ₹200 and Classic Formal Shirt — ₹200."))
+    out = turn("Anything under 300 for men?", DialogueState(language="en"), planner)
+    assert not out.draft_used
+    assert 8 not in out.shown_product_ids

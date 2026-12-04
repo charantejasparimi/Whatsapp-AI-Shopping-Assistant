@@ -2917,7 +2917,11 @@ async def _assistant_v3(
 
     draft = (plan.draft_reply or "").strip()
     if draft and not handover:
-        ids = list(dict.fromkeys([*shown, *options, *(i for s in steps for i in s.product_ids)]))
+        # A draft may only talk about products the database actually returned this turn. For
+        # searches that is the result list (which already applies "for men", budget, size...), not
+        # whatever ids the model put on the step; named-product steps keep their ids.
+        named_steps = ("details", "photo", "order", "compare", "answer_expect")
+        ids = list(dict.fromkeys([*shown, *options, *(i for s in steps if s.action in named_steps for i in s.product_ids)]))
         used = await _options(catalogue, ids)
         titles = {x for p in [*shortlisted, *used] for x in (p.title_en, p.title_te) if x}
         try:
