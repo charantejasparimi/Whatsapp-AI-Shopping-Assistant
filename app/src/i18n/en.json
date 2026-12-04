@@ -311,7 +311,13 @@
     "fabricCustomHint": "This name is saved on this item. To reuse it, add it to the dropdown.",
     "titleHint": "Choosing a clothing type fills the name. You can change it.",
     "allBrands": "All brands",
-    "brand": "Brand"
+    "brand": "Brand",
+    "optionsHintShort": "Choices shown when adding stock. Tap a row to rename; the switch hides it from new listings.",
+    "addShort": "Add",
+    "hiddenSection": "Hidden ({{count}})",
+    "hiddenSectionHint": "Still on existing items, but not offered for new listings.",
+    "shownToast": "Shown again",
+    "hiddenToast": "Hidden from new listings"
   },
   "newItem": {
     "photos": "Photos",
