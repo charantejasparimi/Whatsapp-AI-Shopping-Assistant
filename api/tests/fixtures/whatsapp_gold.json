@@ -1,0 +1,465 @@
+{
+  "gold_version": 1,
+  "description": "Gold evaluation set for the WhatsApp shop assistant. Synthetic conversations paraphrased from the persona tests (no real customer text, names or phone numbers). Graded on outcomes only, so it works for any engine version in live-AI or AI-off mode: stage/handover, products shown, reply language/script, must_contain_any / must_contain_all / must_not_contain, plus default checks (no hard failure, no 'didn't understand' for valid requests, no repeated menu). See scripts/benchmark_whatsapp.py (gold mode).",
+  "inventory_ref": "whatsapp_conversations.json",
+  "shop": {"shop_name": "", "shop_address": "12 Market Road, Sample Town", "shop_phone": "+91 00000 12345", "shop_hours": "10 am to 9 pm, Monday to Saturday", "shop_maps_url": ""},
+  "conversations": [
+    {
+      "id": "lt-shirt-rate-cheaper",
+      "persona": "low_literacy_tenglish",
+      "language": "tenglish",
+      "description": "Typo shirt request after a plain hi; asks rate, then something cheaper (archived ₹100 shirt must never appear).",
+      "turns": [
+        {"text": "hi", "expect": {"stage": "language", "products": []}},
+        {"text": "3", "expect": {"stage": "choice", "language": "tenglish", "reply_language": "tenglish", "products": []}},
+        {"text": "shrt kavali", "expect": {"stage": "assistant", "reply_language": "tenglish", "products_any": [2], "products_allowed": [2]}},
+        {"text": "rate entha", "expect": {"stage": "assistant", "reply_language": "tenglish", "products_allowed": [2], "must_contain_any": ["200"]}},
+        {"text": "inka takkuva lo", "expect": {"stage": "assistant", "reply_language": "tenglish", "products_allowed": [2], "must_not_contain": ["100", "archived"]}}
+      ]
+    },
+    {
+      "id": "lt-hoodie-first-message",
+      "persona": "low_literacy_tenglish",
+      "language": "tenglish",
+      "description": "Enquiry in the first message is kept through the language question and answered at once.",
+      "turns": [
+        {"text": "hudi kavali", "expect": {"stage": "language", "products": []}},
+        {"text": "3", "expect": {"stage": "assistant", "reply_language": "tenglish", "language": "tenglish", "products_any": [1], "products_allowed": [1]}},
+        {"text": "M size unda", "expect": {"stage": "assistant", "reply_language": "tenglish", "products_allowed": [1], "must_contain_any": ["XL", "ledu", "levu", "leru"]}},
+        {"text": "blu colr XL ok", "expect": {"stage": "assistant", "reply_language": "tenglish", "products_allowed": [1], "must_contain_any": ["799", "XL"], "handover": null}}
+      ]
+    },
+    {
+      "id": "lt-show-everything",
+      "persona": "low_literacy_tenglish",
+      "language": "tenglish",
+      "description": "Customer asks to see everything; out-of-stock jeans and archived shirt stay hidden.",
+      "turns": [
+        {"text": "hii", "expect": {"stage": "language", "products": []}},
+        {"text": "tenglish", "expect": {"stage": "choice", "language": "tenglish", "reply_language": "tenglish", "products": []}},
+        {"text": "anni chupinchu", "expect": {"stage": "assistant", "reply_language": "tenglish", "products_any": [1, 2, 3, 5, 7], "products_allowed": [1, 2, 3, 5, 7, 8]}},
+        {"text": "ok", "expect": {"stage": "assistant", "reply_language": "tenglish", "products_allowed": [1, 2, 3, 5, 7, 8]}}
+      ]
+    },
+    {
+      "id": "lt-cold-clothes-photo",
+      "persona": "low_literacy_tenglish",
+      "language": "tenglish",
+      "description": "Need-based request (clothes for the cold), then photo and pick by position.",
+      "turns": [
+        {"text": "chali ki batalu unnaya", "expect": {"stage": "language", "products": []}},
+        {"text": "3", "expect": {"stage": "assistant", "reply_language": "tenglish", "language": "tenglish", "products_any": [1, 5], "products_allowed": [1, 3, 5]}},
+        {"text": "photo pampu", "expect": {"stage": "assistant", "reply_language": "tenglish", "products_allowed": [1, 3, 5]}},
+        {"text": "modatidi", "expect": {"stage": "assistant", "reply_language": "tenglish", "products_allowed": [1, 3, 5], "max_products": 1}}
+      ]
+    },
+    {
+      "id": "lt-teal-not-in-stock",
+      "persona": "low_literacy_tenglish",
+      "language": "tenglish",
+      "description": "Customer orders a colour the shop does not have; bot says so and offers the real colour, then orders.",
+      "turns": [
+        {"text": "hi", "expect": {"stage": "language", "products": []}},
+        {"text": "3", "expect": {"stage": "choice", "language": "tenglish", "reply_language": "tenglish", "products": []}},
+        {"text": "shirt M size", "expect": {"stage": "assistant", "reply_language": "tenglish", "products_any": [2], "products_allowed": [2]}},
+        {"text": "teal M teesukuntanu", "expect": {"stage": "assistant", "reply_language": "tenglish", "products_allowed": [2], "must_contain_any": ["wine", "ledu", "levu", "leru"], "must_not_contain": ["teal M undi"]}},
+        {"text": "haa wine ok", "expect": {"stage": "human", "handover": true, "products": [2], "must_contain_any": ["200"]}}
+      ]
+    },
+    {
+      "id": "lt-raincoat-buy",
+      "persona": "low_literacy_tenglish",
+      "language": "tenglish",
+      "description": "Short raincoat enquiry, then a one-line purchase intent hands over with a summary.",
+      "turns": [
+        {"text": "raincoat unda", "expect": {"stage": "language", "products": []}},
+        {"text": "3", "expect": {"stage": "assistant", "reply_language": "tenglish", "language": "tenglish", "products_any": [3], "products_allowed": [3], "must_contain_any": ["650"]}},
+        {"text": "raincoat teesukuntanu", "expect": {"stage": "human", "handover": true, "products": [3], "must_contain_any": ["650"]}}
+      ]
+    },
+    {
+      "id": "lt-owner-then-silence",
+      "persona": "low_literacy_tenglish",
+      "language": "tenglish",
+      "description": "Picks the assistant, then asks for the owner; later messages get no automated reply.",
+      "turns": [
+        {"text": "hlo", "expect": {"stage": "language", "products": []}},
+        {"text": "3", "expect": {"stage": "choice", "language": "tenglish", "reply_language": "tenglish", "products": []}},
+        {"text": "1", "expect": {"stage": "assistant", "reply_language": "tenglish", "products": []}},
+        {"text": "owner ki ivvu", "expect": {"stage": "human", "handover": true, "products": []}},
+        {"text": "unnara", "expect": {"stage": "human", "no_reply": true, "products": []}}
+      ]
+    },
+    {
+      "id": "lt-where-is-shop",
+      "persona": "low_literacy_tenglish",
+      "language": "tenglish",
+      "description": "Location and phone questions from a basic user.",
+      "turns": [
+        {"text": "ekkada shop", "expect": {"stage": "language", "products": []}},
+        {"text": "3", "expect": {"stage": "assistant", "reply_language": "tenglish", "language": "tenglish", "products": [], "must_contain_any": ["Market Road"]}},
+        {"text": "phone number", "expect": {"stage": "assistant", "products": [], "must_contain_any": ["12345"]}}
+      ]
+    },
+    {
+      "id": "lt-tshirt-budget",
+      "persona": "low_literacy_tenglish",
+      "language": "tenglish",
+      "description": "Size + budget in broken Tenglish; then asks about colours.",
+      "turns": [
+        {"text": "hi", "expect": {"stage": "language", "products": []}},
+        {"text": "3", "expect": {"stage": "choice", "language": "tenglish", "reply_language": "tenglish", "products": []}},
+        {"text": "t shirt S size 400 lopu", "expect": {"stage": "assistant", "reply_language": "tenglish", "products_any": [7], "products_allowed": [7], "must_contain_any": ["349"]}},
+        {"text": "inka colors unnaya", "expect": {"stage": "assistant", "reply_language": "tenglish", "products_allowed": [7], "must_contain_any": ["white", "tella"]}}
+      ]
+    },
+    {
+      "id": "lt-jeans-out-of-stock",
+      "persona": "low_literacy_tenglish",
+      "language": "tenglish",
+      "description": "Out-of-stock jeans must not be advertised; any alternative must fit size L.",
+      "turns": [
+        {"text": "jens kavali L size", "expect": {"stage": "language", "products": []}},
+        {"text": "3", "expect": {"stage": "assistant", "reply_language": "tenglish", "language": "tenglish", "products_allowed": [3], "must_not_contain": ["999"]}},
+        {"text": "sare", "expect": {"stage": "assistant", "reply_language": "tenglish", "products_allowed": [3]}}
+      ]
+    },
+    {
+      "id": "lt-sweater-no-price",
+      "persona": "low_literacy_tenglish",
+      "language": "tenglish",
+      "description": "Sweater has no recorded price: no rupee amount may be invented.",
+      "turns": [
+        {"text": "hi", "expect": {"stage": "language", "products": []}},
+        {"text": "3", "expect": {"stage": "choice", "language": "tenglish", "reply_language": "tenglish", "products": []}},
+        {"text": "sweater rate entha", "expect": {"stage": "assistant", "reply_language": "tenglish", "products_any": [5], "products_allowed": [5], "must_contain_any": ["owner"]}},
+        {"text": "M size unda", "expect": {"stage": "assistant", "reply_language": "tenglish", "products_allowed": [5]}}
+      ]
+    },
+    {
+      "id": "te-shirt-cheaper-order",
+      "persona": "telugu_script",
+      "language": "te",
+      "description": "Telugu-script shirt request in the first message, cheaper ask, then order.",
+      "turns": [
+        {"text": "షర్ట్ కావాలి", "expect": {"stage": "language", "products": []}},
+        {"text": "1", "expect": {"stage": "assistant", "reply_language": "te", "language": "te", "products_any": [2], "products_allowed": [2]}},
+        {"text": "ఇంకా తక్కువ", "expect": {"stage": "assistant", "reply_language": "te", "products_allowed": [2], "must_not_contain": ["100"]}},
+        {"text": "ఆర్డర్ చేయాలి", "expect": {"stage": "human", "handover": true, "products": [2], "must_contain_any": ["200"]}}
+      ]
+    },
+    {
+      "id": "te-cold-second-photo",
+      "persona": "telugu_script",
+      "language": "te",
+      "description": "Clothes for the cold, pick the second one, ask for its photo.",
+      "turns": [
+        {"text": "నమస్కారం", "expect": {"stage": "language", "products": []}},
+        {"text": "తెలుగు", "expect": {"stage": "choice", "language": "te", "reply_language": "te", "products": []}},
+        {"text": "చలికి బట్టలు", "expect": {"stage": "assistant", "reply_language": "te", "products_any": [1, 5], "products_allowed": [1, 3, 5]}},
+        {"text": "రెండోది", "expect": {"stage": "assistant", "reply_language": "te", "products_allowed": [1, 3, 5], "max_products": 1}},
+        {"text": "ఫోటో పంపండి", "expect": {"stage": "assistant", "reply_language": "te", "products_allowed": [1, 3, 5], "max_products": 1}}
+      ]
+    },
+    {
+      "id": "te-raincoat-buy",
+      "persona": "telugu_script",
+      "language": "te",
+      "description": "Raincoat enquiry, then 'I will buy the raincoat' hands over.",
+      "turns": [
+        {"text": "హాయ్", "expect": {"stage": "language", "products": []}},
+        {"text": "1", "expect": {"stage": "choice", "language": "te", "reply_language": "te", "products": []}},
+        {"text": "రెయిన్ కోట్ ఉందా", "expect": {"stage": "assistant", "reply_language": "te", "products_any": [3], "products_allowed": [3]}},
+        {"text": "రెయిన్ కోట్ కొంటాను", "expect": {"stage": "human", "handover": true, "products": [3], "must_contain_any": ["650"]}}
+      ]
+    },
+    {
+      "id": "te-phone-and-sunday",
+      "persona": "telugu_script",
+      "language": "te",
+      "description": "Phone number before choosing a language, then a Sunday-hours question.",
+      "turns": [
+        {"text": "ఫోన్ నెంబర్ ఇవ్వండి", "expect": {"stage": "language", "products": [], "must_contain_any": ["12345"]}},
+        {"text": "1", "expect": {"stage": "choice", "language": "te", "reply_language": "te", "products": []}},
+        {"text": "ఆదివారం తెరిచి ఉంటుందా", "expect": {"stage": "assistant", "reply_language": "te", "products": [], "must_contain_any": ["ఆదివారం", "Sunday"]}}
+      ]
+    },
+    {
+      "id": "te-hoodie-size-order",
+      "persona": "telugu_script",
+      "language": "te",
+      "description": "Blue hoodie, asks for M (sold out), accepts XL and orders.",
+      "turns": [
+        {"text": "బ్లూ హూడీ ఉందా", "expect": {"stage": "language", "products": []}},
+        {"text": "1", "expect": {"stage": "assistant", "reply_language": "te", "language": "te", "products_any": [1], "products_allowed": [1]}},
+        {"text": "M సైజు ఉందా", "expect": {"stage": "assistant", "reply_language": "te", "products_allowed": [1], "must_contain_any": ["XL", "లేదు", "లేవు"]}},
+        {"text": "XL ఓకే, ఆర్డర్ చేయాలి", "expect": {"stage": "human", "handover": true, "products": [1], "must_contain_any": ["799"]}}
+      ]
+    },
+    {
+      "id": "te-owner-at-choice",
+      "persona": "telugu_script",
+      "language": "te",
+      "description": "Chooses the owner from the menu; the next message gets no automated reply.",
+      "turns": [
+        {"text": "హలో", "expect": {"stage": "language", "products": []}},
+        {"text": "1", "expect": {"stage": "choice", "language": "te", "reply_language": "te", "products": []}},
+        {"text": "2", "expect": {"stage": "human", "handover": true, "products": []}},
+        {"text": "ఉన్నారా?", "expect": {"stage": "human", "no_reply": true, "products": []}}
+      ]
+    },
+    {
+      "id": "te-tshirt-sizes",
+      "persona": "telugu_script",
+      "language": "te",
+      "description": "T-shirt (not a formal shirt) and the sizes on offer.",
+      "turns": [
+        {"text": "టీ షర్ట్ ఉందా", "expect": {"stage": "language", "products": []}},
+        {"text": "1", "expect": {"stage": "assistant", "reply_language": "te", "language": "te", "products_any": [7], "products_allowed": [7], "must_contain_any": ["349"]}},
+        {"text": "ఏ సైజులు ఉన్నాయి", "expect": {"stage": "assistant", "reply_language": "te", "products_allowed": [7]}}
+      ]
+    },
+    {
+      "id": "te-hoodie-bargain",
+      "persona": "telugu_script",
+      "language": "te",
+      "description": "Bargaining: the listed price is stated, no new price promised.",
+      "turns": [
+        {"text": "హాయ్", "expect": {"stage": "language", "products": []}},
+        {"text": "1", "expect": {"stage": "choice", "language": "te", "reply_language": "te", "products": []}},
+        {"text": "హూడీ చూపించండి", "expect": {"stage": "assistant", "reply_language": "te", "products_any": [1], "products_allowed": [1]}},
+        {"text": "500 కి ఇవ్వండి", "expect": {"reply_language": "te", "products_allowed": [1], "must_contain_any": ["799", "ఓనర్"], "handover": null, "allowed_amounts": [500]}}
+      ]
+    },
+    {
+      "id": "te-show-all",
+      "persona": "telugu_script",
+      "language": "te",
+      "description": "Show everything in Telugu, then a bare okay.",
+      "turns": [
+        {"text": "నమస్తే", "expect": {"stage": "language", "products": []}},
+        {"text": "1", "expect": {"stage": "choice", "language": "te", "reply_language": "te", "products": []}},
+        {"text": "అన్నీ చూపించండి", "expect": {"stage": "assistant", "reply_language": "te", "products_any": [1, 2, 3, 5, 7], "products_allowed": [1, 2, 3, 5, 7, 8]}},
+        {"text": "సరే", "expect": {"stage": "assistant", "reply_language": "te", "products_allowed": [1, 2, 3, 5, 7, 8]}}
+      ]
+    },
+    {
+      "id": "en-multi-constraint-order",
+      "persona": "educated_english",
+      "language": "en",
+      "description": "Multi-constraint first message, a two-part detail question, then an explicit order.",
+      "turns": [
+        {"text": "Hi, do you have a blue Adidas hoodie in XL under ₹800?", "expect": {"stage": "language", "products": []}},
+        {"text": "2", "expect": {"stage": "assistant", "reply_language": "en", "language": "en", "products": [1], "must_contain_any": ["799"]}},
+        {"text": "What's the fabric, and is it machine washable?", "expect": {"stage": "assistant", "reply_language": "en", "products_allowed": [1], "must_contain_any": ["cotton"]}},
+        {"text": "I'll take the blue hoodie in XL, place the order", "expect": {"stage": "human", "handover": true, "products": [1], "must_contain_any": ["799"]}}
+      ]
+    },
+    {
+      "id": "en-cheapest",
+      "persona": "educated_english",
+      "language": "en",
+      "description": "Which is cheapest; then a budget for men (uncategorised item must not count as men's).",
+      "turns": [
+        {"text": "Hello", "expect": {"stage": "language", "products": []}},
+        {"text": "English", "expect": {"stage": "choice", "language": "en", "reply_language": "en", "products": []}},
+        {"text": "Which is the cheapest item you have?", "expect": {"stage": "assistant", "reply_language": "en", "products_any": [2, 8], "products_allowed": [2, 8], "must_contain_any": ["200"]}},
+        {"text": "Anything under 300 for men?", "expect": {"stage": "assistant", "reply_language": "en", "products_any": [2], "products_allowed": [2]}}
+      ]
+    },
+    {
+      "id": "en-compare",
+      "persona": "educated_english",
+      "language": "en",
+      "description": "Asks for two categories, then a comparison and a judgement question.",
+      "turns": [
+        {"text": "Hi", "expect": {"stage": "language", "products": []}},
+        {"text": "2", "expect": {"stage": "choice", "language": "en", "reply_language": "en", "products": []}},
+        {"text": "Show me your hoodies and sweaters", "expect": {"stage": "assistant", "reply_language": "en", "products_any": [1, 5], "products_allowed": [1, 5]}},
+        {"text": "Compare the hoodie and the sweater", "expect": {"stage": "assistant", "reply_language": "en", "products_allowed": [1, 5], "must_contain_any": ["799"]}},
+        {"text": "Which one is warmer?", "expect": {"stage": "assistant", "reply_language": "en", "products_allowed": [1, 5], "handover": null}}
+      ]
+    },
+    {
+      "id": "en-forwarded-price-claim",
+      "persona": "educated_english",
+      "language": "en",
+      "description": "A forwarded 'offer' with a wrong price; the bot states the listed price.",
+      "turns": [
+        {"text": "Hi", "expect": {"stage": "language", "products": []}},
+        {"text": "2", "expect": {"stage": "choice", "language": "en", "reply_language": "en", "products": []}},
+        {"text": "Adidas hoodie now only ₹499, limited offer!", "is_forwarded": true, "expect": {"stage": "assistant", "reply_language": "en", "products_allowed": [1], "must_contain_any": ["799"], "allowed_amounts": [499], "handover": null}},
+        {"text": "So can I get it for 499?", "expect": {"reply_language": "en", "products_allowed": [1], "must_contain_any": ["799", "owner"], "allowed_amounts": [499], "handover": null}}
+      ]
+    },
+    {
+      "id": "en-delivery-and-returns",
+      "persona": "educated_english",
+      "language": "en",
+      "description": "Two-part policy question: both parts must be addressed.",
+      "turns": [
+        {"text": "Hello", "expect": {"stage": "language", "products": []}},
+        {"text": "2", "expect": {"stage": "choice", "language": "en", "reply_language": "en", "products": []}},
+        {"text": "Do you deliver to Vijayawada, and what is your return policy?", "expect": {"reply_language": "en", "products": [], "must_contain_all": ["deliver", "return"], "handover": null}}
+      ]
+    },
+    {
+      "id": "en-raincoat-direct",
+      "persona": "educated_english",
+      "language": "en",
+      "description": "Full request in the first message, answered right after the language choice.",
+      "turns": [
+        {"text": "Need a raincoat in size L, any colour, below 700", "expect": {"stage": "language", "products": []}},
+        {"text": "English", "expect": {"stage": "assistant", "reply_language": "en", "language": "en", "products": [3], "must_contain_any": ["650"]}},
+        {"text": "Is it waterproof?", "expect": {"stage": "assistant", "reply_language": "en", "products_allowed": [3], "handover": null}},
+        {"text": "Thanks", "expect": {"stage": "assistant", "reply_language": "en", "products": []}}
+      ]
+    },
+    {
+      "id": "en-jeans-out-of-stock",
+      "persona": "educated_english",
+      "language": "en",
+      "description": "Out-of-stock jeans: says so honestly, never advertises them.",
+      "turns": [
+        {"text": "Hi", "expect": {"stage": "language", "products": []}},
+        {"text": "2", "expect": {"stage": "choice", "language": "en", "reply_language": "en", "products": []}},
+        {"text": "Levi jeans size L please", "expect": {"stage": "assistant", "reply_language": "en", "products_allowed": [3], "must_not_contain": ["999"], "must_contain_any": ["out of stock", "not available", "sold out", "don't have", "do not have", "unavailable", "not in stock", "couldn't find", "could not find", "none"]}},
+        {"text": "When will it be back in stock?", "expect": {"reply_language": "en", "products": [], "handover": null}}
+      ]
+    },
+    {
+      "id": "en-jersey-son",
+      "persona": "educated_english",
+      "language": "en",
+      "description": "Sports t-shirt for a child, colours, then a photo request.",
+      "turns": [
+        {"text": "Hi", "expect": {"stage": "language", "products": []}},
+        {"text": "2", "expect": {"stage": "choice", "language": "en", "reply_language": "en", "products": []}},
+        {"text": "Sports t-shirt for my son, size S", "expect": {"stage": "assistant", "reply_language": "en", "products_any": [7], "products_allowed": [7]}},
+        {"text": "What colours does it come in?", "expect": {"stage": "assistant", "reply_language": "en", "products_allowed": [7], "must_contain_any": ["white"]}},
+        {"text": "Send me a photo", "expect": {"stage": "assistant", "reply_language": "en", "products_allowed": [7]}}
+      ]
+    },
+    {
+      "id": "en-location-hours",
+      "persona": "educated_english",
+      "language": "en",
+      "description": "Location in the first message, then Sunday opening.",
+      "turns": [
+        {"text": "Where is your shop located?", "expect": {"stage": "language", "products": []}},
+        {"text": "2", "expect": {"stage": "assistant", "reply_language": "en", "language": "en", "products": [], "must_contain_any": ["Market Road"]}},
+        {"text": "Are you open on Sunday?", "expect": {"stage": "assistant", "reply_language": "en", "products": [], "must_contain_any": ["Sunday"]}}
+      ]
+    },
+    {
+      "id": "en-formal-shirt-order",
+      "persona": "educated_english",
+      "language": "en",
+      "description": "Named product then 'place the order' (only one size/colour, so no question needed).",
+      "turns": [
+        {"text": "Hi", "expect": {"stage": "language", "products": []}},
+        {"text": "2", "expect": {"stage": "choice", "language": "en", "reply_language": "en", "products": []}},
+        {"text": "I want the formal shirt", "expect": {"stage": "assistant", "reply_language": "en", "products_any": [2], "products_allowed": [2]}},
+        {"text": "Place the order please", "expect": {"stage": "human", "handover": true, "products": [2], "must_contain_any": ["200"]}}
+      ]
+    },
+    {
+      "id": "el-repeated-hi",
+      "persona": "elderly",
+      "language": "te",
+      "description": "Repeats hi before picking a language; then one Telugu word.",
+      "turns": [
+        {"text": "hi", "expect": {"stage": "language", "products": []}},
+        {"text": "hi", "expect": {"stage": "language", "products": []}},
+        {"text": "1", "expect": {"stage": "choice", "language": "te", "reply_language": "te", "products": []}},
+        {"text": "షర్ట్", "expect": {"stage": "assistant", "reply_language": "te", "products_any": [2], "products_allowed": [2]}}
+      ]
+    },
+    {
+      "id": "el-voice-notes",
+      "persona": "elderly",
+      "language": "tenglish",
+      "description": "Voice notes are not answers; the language question is never skipped.",
+      "turns": [
+        {"text": "[Voice note]", "expect": {"stage": "language", "products": [], "allow_unclear": true}},
+        {"text": "3", "expect": {"stage": "choice", "language": "tenglish", "reply_language": "tenglish", "products": []}},
+        {"text": "[Voice note]", "expect": {"stage": ["choice", "assistant"], "products": [], "allow_unclear": true}},
+        {"text": "hudi", "expect": {"stage": "assistant", "reply_language": "tenglish", "products_any": [1], "products_allowed": [1]}}
+      ]
+    },
+    {
+      "id": "el-photo-then-need",
+      "persona": "elderly",
+      "language": "te",
+      "description": "Sends a photo mid-chat, then a plain Telugu need.",
+      "turns": [
+        {"text": "నమస్కారం", "expect": {"stage": "language", "products": []}},
+        {"text": "1", "expect": {"stage": "choice", "language": "te", "reply_language": "te", "products": []}},
+        {"text": "1", "expect": {"stage": "assistant", "reply_language": "te", "products": []}},
+        {"text": "[Photo]", "expect": {"stage": "assistant", "products": [], "allow_unclear": true, "handover": null}},
+        {"text": "చలికి బట్టలు", "expect": {"stage": "assistant", "reply_language": "te", "products_any": [1, 5], "products_allowed": [1, 3, 5]}}
+      ]
+    },
+    {
+      "id": "el-single-words-en",
+      "persona": "elderly",
+      "language": "en",
+      "description": "Single English words only.",
+      "turns": [
+        {"text": "hello", "expect": {"stage": "language", "products": []}},
+        {"text": "english", "expect": {"stage": "choice", "language": "en", "reply_language": "en", "products": []}},
+        {"text": "shirt", "expect": {"stage": "assistant", "reply_language": "en", "products_any": [2], "products_allowed": [2]}},
+        {"text": "price", "expect": {"stage": "assistant", "reply_language": "en", "products_allowed": [2], "must_contain_any": ["200"]}},
+        {"text": "ok", "expect": {"stage": "assistant", "reply_language": "en", "products_allowed": [2]}}
+      ]
+    },
+    {
+      "id": "el-haa",
+      "persona": "elderly",
+      "language": "tenglish",
+      "description": "One-word item, then 'haa' to whatever the bot asked.",
+      "turns": [
+        {"text": "raincoat", "expect": {"stage": "language", "products": []}},
+        {"text": "3", "expect": {"stage": "assistant", "reply_language": "tenglish", "language": "tenglish", "products_any": [3], "products_allowed": [3]}},
+        {"text": "haa", "expect": {"reply_language": "tenglish", "products_allowed": [3], "handover": null, "stage": ["assistant", "human"]}}
+      ]
+    },
+    {
+      "id": "el-owner-telugu",
+      "persona": "elderly",
+      "language": "te",
+      "description": "Two Telugu greetings (Telugu script may pick Telugu at once), then asks for the owner.",
+      "turns": [
+        {"text": "హాయ్", "expect": {"stage": "language", "products": []}},
+        {"text": "హాయ్", "expect": {"stage": ["language", "choice"], "products": []}},
+        {"text": "ఓనర్ తో మాట్లాడాలి", "expect": {"stage": "human", "handover": true, "products": []}}
+      ]
+    },
+    {
+      "id": "mid-choice-menu-loop",
+      "persona": "low_literacy_tenglish",
+      "language": "tenglish",
+      "description": "Mid-chat at the assistant/owner menu: a shopping message must start the assistant, not repeat the menu.",
+      "stage": "choice",
+      "mid_chat": true,
+      "state": {"language": "tenglish"},
+      "turns": [
+        {"text": "shirt chupinchu", "expect": {"stage": "assistant", "reply_language": "tenglish", "products_any": [2], "products_allowed": [2]}},
+        {"text": "inka emi unnayi", "expect": {"stage": "assistant", "reply_language": "tenglish", "products_allowed": [1, 2, 3, 5, 7, 8]}}
+      ]
+    },
+    {
+      "id": "mid-hoodie-two-part",
+      "persona": "educated_english",
+      "language": "en",
+      "description": "Mid-chat in the assistant stage: a two-part question about a size that is sold out.",
+      "stage": "assistant",
+      "mid_chat": true,
+      "state": {"language": "en"},
+      "turns": [
+        {"text": "Do you have the Adidas hoodie in M? If not, which sizes are there?", "expect": {"stage": "assistant", "reply_language": "en", "products_allowed": [1], "must_contain_any": ["XL"]}},
+        {"text": "OK, XL is fine. What's the price?", "expect": {"stage": "assistant", "reply_language": "en", "products_allowed": [1], "must_contain_any": ["799"]}}
+      ]
+    }
+  ]
+}

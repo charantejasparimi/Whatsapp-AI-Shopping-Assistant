@@ -1,27 +1,43 @@
 """Synthetic WhatsApp conversation benchmark. Never sends WhatsApp or reads shop data.
 
 Two engine adapters:
-- dialogue (version 2): any module with `handle_turn(inp, catalogue, interpret)`, by default
+- dialogue (version 2/3): any module with `handle_turn(inp, catalogue, interpret)`, by default
   `app.whatsapp_dialogue`. Offline, each turn's scripted `actions` stand in for the model;
-  --live-ai uses the Groq interpreter on the synthetic text. Products come from FixtureCatalogue.
+  --live-ai uses the configured AI on the synthetic text. Products come from FixtureCatalogue.
+  --engine-version v2|v3 sets settings.whatsapp_engine for the run.
 - legacy (version 1): a module with `shopping_reply`, e.g. --engine-file
   scripts/baselines/whatsapp_agent_v1.py. Fixture `intent`s are injected into a fake database.
   Turns that need version-2 features are recorded as `unsupported` and stay in the denominator.
+
+Two fixture kinds:
+- corpus (whatsapp_conversations.json): per-turn scripted actions + expectations (offline or live).
+- gold (whatsapp_gold.json, has "gold_version"): outcome expectations only, no scripted actions,
+  so it runs only with --live-ai or --ai-off (offline mode is refused). Inventory comes from the
+  file named by "inventory_ref"; synthetic shop facts ("shop") are pinned in settings for the run.
+
+    uv run python -m scripts.benchmark_whatsapp --fixtures tests/fixtures/whatsapp_gold.json \
+        --live-ai --engine-version v3 --label v3-gold-live --output /tmp/v3-gold-live.json
+    uv run python -m scripts.benchmark_whatsapp --fixtures tests/fixtures/whatsapp_gold.json \
+        --ai-off --engine-version v2 --label v2-gold-aioff --output /tmp/v2-gold-aioff.json
 
 Always pass --report explicitly; nothing is written to docs/ unless asked.
 """
 
 import argparse
 import asyncio
+import contextlib
 import contextvars
 import copy
 import hashlib
 import importlib
 import importlib.util
+import inspect
 import json
+import os
 import re
 import statistics
 import time
+from collections import Counter
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -29,6 +45,7 @@ from types import SimpleNamespace as Obj
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_FIXTURES = ROOT / "api/tests/fixtures/whatsapp_conversations.json"
+GOLD_FIXTURES = ROOT / "api/tests/fixtures/whatsapp_gold.json"
 TURN = contextvars.ContextVar("benchmark_turn")
 OBS = contextvars.ContextVar("benchmark_observed")
 
@@ -435,11 +452,25 @@ def is_reference_turn(turn):
     )
 
 
+def scenario_language(scenario):
+    """The conversation's language for per-language pass rates (gold: "language"; corpus: state)."""
+    lang = scenario.get("language") or (scenario.get("state") or {}).get("language")
+    if not lang:
+        for turn in scenario.get("turns", []):
+            e = turn.get("expect", {})
+            lang = e.get("language") or e.get("reply_language")
+            if lang:
+                break
+    return lang or "unknown"
+
+
 def base_row(scenario, index, turn):
     e = turn["expect"]
     return {
         "scenario": scenario["id"],
         "turn": index,
+        "language": scenario_language(scenario),
+        "persona": scenario.get("persona"),
         "text": turn["text"],
         "gate": turn.get("gate", True),
         "reference_expected": is_reference_turn(turn),
@@ -553,6 +584,148 @@ class LiveInterpreter:
         return result
 
 
+# ---- v3 planner, engine version and settings pinned for one run --------------------------
+
+PLANNER_MODULES = ("app.whatsapp_planner", "app.whatsapp_dialogue")
+PLANNER_ATTRS = ("plan_turn",)
+
+
+def _failed_plan_outcome(error="provider"):
+    for mod in ("app.whatsapp_types", "app.whatsapp_planner"):
+        try:
+            cls = getattr(importlib.import_module(mod), "PlanOutcome", None)
+        except ImportError:
+            cls = None
+        if cls is not None:
+            try:
+                return cls(plan=None, error=error)
+            except Exception:  # noqa: BLE001 - unexpected signature: fall back to a plain object
+                break
+    return Obj(plan=None, error=error, latency_ms=0.0, provider="isoquant")
+
+
+class PlannerCounter:
+    """Wraps the v3 planner (`plan_turn`): counts calls/errors. Only a live run (not AI off,
+    not offline/scripted) reaches the real planner; otherwise every plan fails locally, so
+    the engine's outage path is measured and no network call is ever made."""
+
+    def __init__(self, real=None, live=False):
+        self.real = real
+        self.live = live
+        self.calls = self.errors = 0
+
+    def reset(self):
+        self.calls = self.errors = 0
+
+    async def __call__(self, req, *a, **kw):
+        self.calls += 1
+        if AI_OFF or not self.live or self.real is None:
+            self.errors += 1
+            return _failed_plan_outcome("provider" if AI_OFF or not self.live else "no_key")
+        out = await self.real(req, *a, **kw)
+        if getattr(out, "error", None):
+            self.errors += 1
+        return out
+
+
+@contextlib.contextmanager
+def patched_planner(counter):
+    """Point every module-level `plan_turn` (planner module and any `from ... import plan_turn`
+    in the dialogue) at `counter`. A no-op until app/whatsapp_planner.py exists."""
+    saved = []
+    try:
+        for name in PLANNER_MODULES:
+            if importlib.util.find_spec(name) is None:
+                continue
+            try:
+                module = importlib.import_module(name)
+            except Exception:  # noqa: BLE001 - a half-built module must not break v2 runs
+                continue
+            for attr in PLANNER_ATTRS:
+                fn = getattr(module, attr, None)
+                if fn is None or isinstance(fn, PlannerCounter):
+                    continue
+                if counter.real is None:
+                    counter.real = fn
+                saved.append((module, attr, fn))
+                setattr(module, attr, counter)
+        yield counter
+    finally:
+        for module, attr, fn in reversed(saved):
+            setattr(module, attr, fn)
+
+
+def _set_attr(obj, name, value):
+    try:
+        setattr(obj, name, value)
+    except Exception:  # noqa: BLE001 - pydantic refuses unknown fields; store it anyway
+        object.__setattr__(obj, name, value)
+
+
+@contextlib.contextmanager
+def pinned_settings(*, engine_version=None, shop=None, ai_off=False):
+    """Set settings.whatsapp_engine (even before the field exists), synthetic shop facts and,
+    with AI off, blank AI keys. Everything is restored afterwards."""
+    try:
+        from app.config import get_settings
+
+        settings = get_settings()
+    except Exception:  # noqa: BLE001 - no settings (e.g. no DATABASE_URL): only the env var is set
+        settings = None
+    changes = dict(shop or {})
+    if engine_version:
+        changes["whatsapp_engine"] = engine_version
+    if ai_off:
+        changes.update(groq_api_key=None, isoquant_api_key=None)
+    old_env = os.environ.get("WHATSAPP_ENGINE")
+    saved = []
+    if engine_version:
+        os.environ["WHATSAPP_ENGINE"] = engine_version
+    try:
+        if settings is not None:
+            for key, value in changes.items():
+                had = key in getattr(settings, "__dict__", {}) or hasattr(settings, key)
+                saved.append((key, had, getattr(settings, key, None)))
+                _set_attr(settings, key, value)
+        yield settings
+    finally:
+        for key, had, value in reversed(saved):
+            if had:
+                _set_attr(settings, key, value)
+            else:
+                getattr(settings, "__dict__", {}).pop(key, None)
+        if engine_version:
+            if old_env is None:
+                os.environ.pop("WHATSAPP_ENGINE", None)
+            else:
+                os.environ["WHATSAPP_ENGINE"] = old_env
+
+
+async def call_engine(handle_turn, inp, catalogue, interpret, planner=None):
+    """handle_turn(inp, catalogue, interpret[, planner=...]): a v3 engine that takes the planner
+    as a parameter gets the counting wrapper; otherwise the module-level patch applies."""
+    try:
+        params = inspect.signature(handle_turn).parameters
+    except (TypeError, ValueError):
+        params = {}
+    kwargs = {}
+    if planner is not None:
+        for name in ("planner", "plan"):
+            if name in params:
+                kwargs[name] = planner
+                break
+    return await handle_turn(inp, catalogue, interpret, **kwargs)
+
+
+def draft_fields(out):
+    """v3 DialogueOutput may carry draft_used: bool and draft_problems: list[str]."""
+    if out is None:
+        return None, []
+    used = getattr(out, "draft_used", None)
+    problems = [str(p) for p in (getattr(out, "draft_problems", None) or [])]
+    return (bool(used) if used is not None else None), problems
+
+
 async def run_dialogue(engine, data, args):
     from app.whatsapp_catalogue import FixtureCatalogue
     from app.whatsapp_types import DialogueInput, DialogueState, HistoryLine
@@ -560,6 +733,7 @@ async def run_dialogue(engine, data, args):
     handle_turn = engine.handle_turn
     record_delivery = getattr(engine, "record_delivery", None)
     interpret = LiveInterpreter() if args.live_ai else ScriptedInterpreter()
+    planner = getattr(args, "planner", None)
     rows = []
     for scenario in data["conversations"]:
         inventory = copy.deepcopy(data["inventory"])
@@ -575,6 +749,8 @@ async def run_dialogue(engine, data, args):
             catalogue = FixtureCatalogue(inventory)
             facts = inventory_facts(inventory)
             interpret.load(turn.get("actions"))
+            if planner is not None:
+                planner.reset()
             before, stage_before = state.model_copy(deep=True), stage
             known = set(before.last_results) | {i for r in before.refs for i in r.p}
             if before.pending:
@@ -599,7 +775,7 @@ async def run_dialogue(engine, data, args):
                     is_forwarded=bool(turn.get("is_forwarded")),
                 )
                 try:
-                    out = await handle_turn(inp, catalogue, interpret)
+                    out = await call_engine(handle_turn, inp, catalogue, interpret, planner)
                 except Exception as exc:  # noqa: BLE001 — benchmark records isolated case failures
                     error = f"{type(exc).__name__}: {exc}"[:200]
                 if out is None:
@@ -640,6 +816,9 @@ async def run_dialogue(engine, data, args):
                 provider_error = out.provider_error
             if args.live_ai and getattr(interpret, "errors", 0) and not provider_error:
                 provider_error = "interpreter"
+            if args.live_ai and planner is not None and planner.errors and not provider_error:
+                provider_error = "planner"
+            draft_used, draft_problems = draft_fields(out)
             budgets = [b for b in (before.filters.budget, after.filters.budget) if b]
             hard = hard_failures(
                 reply, shown=shown, options=options, facts=facts, action=action, filters=after.filters,
@@ -660,8 +839,9 @@ async def run_dialogue(engine, data, args):
                     "language_passed": checks.get("reply language", False),
                     "action": action,
                     "resolved_by": resolved,
-                    "model_calls": interpret.calls,
+                    "model_calls": interpret.calls + (planner.calls if planner is not None else 0),
                     "reply": reply,
+                    "stage_after": stage_after,
                     "actual_products": shown,
                     "option_products": options,
                     "hard_failures": {k: v for k, v in hard.items() if v},
@@ -669,6 +849,8 @@ async def run_dialogue(engine, data, args):
                     + hard["unavailable_advertised"],
                     "provider_error": provider_error,
                     "simulated_provider_errors": interpret.simulated_errors,
+                    "draft_used": draft_used,
+                    "draft_problems": draft_problems,
                     "latency_ms": elapsed,
                     "error": error,
                 }
@@ -843,6 +1025,257 @@ def legacy_filter(context, key, expected):
 
 
 # ============================================================================================
+# Gold set: outcome expectations only (engine-agnostic; live AI or AI off)
+# ============================================================================================
+
+GOLD_LANGUAGES = ("en", "te", "tenglish")
+GOLD_PERSONAS = ("low_literacy_tenglish", "telugu_script", "educated_english", "elderly")
+GOLD_STAGES = ("idle", "language", "choice", "assistant", "human")
+GOLD_EXPECT_KEYS = frozenset({
+    "stage", "handover", "language", "reply_language", "no_reply",
+    "products", "products_any", "products_allowed", "max_products",
+    "must_contain_any", "must_contain_all", "must_not_contain",
+    "allow_unclear", "allowed_amounts",
+})
+GOLD_TURN_KEYS = frozenset({"text", "expect", "is_forwarded", "quoted_text"})
+# The assistant/owner menu and the language menu, in any language and dash style.
+MENU = re.compile(
+    r"(?:^|\n)\s*[12]\s*[—–-]+\s*(?:shopping assistant|assistant|shop owner|owner|షాపింగ్ అసిస్టెంట్|షాప్ ఓనర్)",
+    re.IGNORECASE,
+)
+LANGUAGE_MENU = re.compile(r"(?:^|\n)\s*[123]\s*[—–-]+\s*(?:తెలుగు|english|tenglish)", re.IGNORECASE)
+UNCLEAR = re.compile(
+    r"did\s*n[o']?t understand|don'?t understand|not able to understand|అర్థం కాలేదు|"
+    r"ar?[dt]h?am\s*ka+le?du",
+    re.IGNORECASE,
+)
+GOLD_TENGLISH_EXTRA = re.compile(
+    r"\b(sare|undi|unnai|unnayi|kada|enti|entha|chupistanu|pampistanu|pampanu|ivvandi|cheyandi|"
+    r"teesukondi|teesukuntara|ayindi|baagundi|choodandi|okkate|rendu|daggara|ledhu|kaavali|"
+    r"cheptaru|cheppandi|chestanu|chestaru|ivvagalanu|cheyyochu|mee|meeku|naaku)\b",
+    re.IGNORECASE,
+)
+
+
+def load_fixture(path):
+    """Fixture JSON with a gold file's "inventory_ref" resolved (relative to the file)."""
+    path = Path(path)
+    data = json.loads(path.read_text())
+    if "inventory" not in data and data.get("inventory_ref"):
+        ref = (path.parent / data["inventory_ref"]).resolve()
+        data["inventory"] = json.loads(ref.read_text())["inventory"]
+    return data
+
+
+def is_gold(data):
+    return "gold_version" in data
+
+
+def _stages(value):
+    return [value] if isinstance(value, str) else list(value or [])
+
+
+def gold_language_ok(reply, lang):
+    reply = reply or ""
+    if not reply.strip():
+        return False
+    telugu = bool(TELUGU.search(reply))
+    if lang == "te":
+        return telugu
+    if telugu:
+        return False
+    if lang == "tenglish":
+        return bool(TENGLISH_MARKERS.search(reply) or GOLD_TENGLISH_EXTRA.search(reply))
+    return True
+
+
+def grade_gold_turn(e, *, reply, stage_after, language_after, shown, options, handover, prev_reply=None):
+    """Outcome checks for one gold turn: {check name: passed}. Engine-agnostic, no exact wording."""
+    reply = reply or ""
+    low = reply.casefold()
+    displayed = set(shown) | set(options)
+    checks = {}
+    if e.get("stage") is not None:
+        checks["stage"] = stage_after in _stages(e["stage"])
+    if "handover" not in e or e["handover"] is not None:
+        checks["handover"] = bool(handover) == bool(e.get("handover", False))
+    if e.get("language") is not None:
+        checks["language"] = language_after == e["language"]
+    if "no_reply" in e:
+        checks["no reply"] = (not reply.strip()) if e["no_reply"] else bool(reply.strip())
+    elif e.get("stage") != "human" or e.get("handover"):
+        checks["replied"] = bool(reply.strip())
+    if e.get("reply_language"):
+        checks["reply language"] = gold_language_ok(reply, e["reply_language"])
+    if "products" in e:
+        checks["products"] = displayed == set(e["products"])
+    if e.get("products_any"):
+        checks["products any"] = bool(displayed & set(e["products_any"]))
+    if "products_allowed" in e:
+        checks["products allowed"] = displayed <= set(e["products_allowed"])
+    if e.get("max_products") is not None:
+        checks["max products"] = len(displayed) <= int(e["max_products"])
+    if e.get("must_contain_any"):
+        checks["contains any"] = any(w.casefold() in low for w in e["must_contain_any"])
+    if e.get("must_contain_all"):
+        checks["contains all"] = all(w.casefold() in low for w in e["must_contain_all"])
+    if e.get("must_not_contain"):
+        checks["must not contain"] = not any(w.casefold() in low for w in e["must_not_contain"])
+    if not e.get("allow_unclear"):
+        checks["understood"] = not UNCLEAR.search(reply)
+    stages = _stages(e.get("stage"))
+    menu, lang_menu = bool(MENU.search(reply)), bool(LANGUAGE_MENU.search(reply))
+    loop = (menu and bool(MENU.search(prev_reply or ""))) or (lang_menu and bool(LANGUAGE_MENU.search(prev_reply or ""))
+                                                             and "language" not in stages)
+    if stages:
+        loop = loop or (menu and "choice" not in stages) or (lang_menu and "language" not in stages)
+    checks["no menu loop"] = not loop
+    return checks
+
+
+async def run_gold(engine, data, args, interpret=None):
+    """Run the gold conversations through `engine.handle_turn` with the live (or AI-off)
+    interpreter, grading outcomes only. `interpret` may be injected (tests)."""
+    from app.whatsapp_catalogue import FixtureCatalogue
+    from app.whatsapp_types import DialogueInput, DialogueState, HistoryLine
+
+    handle_turn = engine.handle_turn
+    record_delivery = getattr(engine, "record_delivery", None)
+    interpret = interpret or LiveInterpreter()
+    planner = getattr(args, "planner", None)
+    facts = inventory_facts(data["inventory"])
+    catalogue = FixtureCatalogue(copy.deepcopy(data["inventory"]))
+    rows = []
+    for scenario in data["conversations"]:
+        stage = scenario.get("stage", "idle")
+        state = DialogueState.model_validate(scenario.get("state", {}))
+        history, prev_reply, prev_text = [], None, None
+        for index, turn in enumerate(scenario["turns"], 1):
+            if args.max_turns and len(rows) >= args.max_turns:
+                break
+            e = turn["expect"]
+            interpret.load(None)
+            if planner is not None:
+                planner.reset()
+            before, stage_before = state.model_copy(deep=True), stage
+            out, error, start = None, None, time.perf_counter()
+            if stage == "human":
+                reply, shown, options, handover, action, resolved = None, [], [], False, None, None
+            else:
+                inp = DialogueInput(
+                    text=turn["text"],
+                    stage=stage,
+                    state=state.model_copy(deep=True),
+                    history=tuple(history[-10:]),
+                    quoted_text=turn.get("quoted_text"),
+                    is_forwarded=bool(turn.get("is_forwarded")),
+                )
+                try:
+                    out = await call_engine(handle_turn, inp, catalogue, interpret, planner)
+                except Exception as exc:  # noqa: BLE001 — benchmark records isolated case failures
+                    error = f"{type(exc).__name__}: {exc}"[:200]
+                if out is None:
+                    reply, shown, options, handover, action, resolved = "", [], [], False, None, None
+                else:
+                    reply, shown, options = out.reply, list(out.shown_product_ids), list(out.option_product_ids)
+                    handover, action, resolved = out.handover, out.action, out.resolved_by
+            elapsed = (time.perf_counter() - start) * 1000
+            after = out.state if out is not None else state
+            stage_after = out.stage if out is not None else stage
+
+            checks = grade_gold_turn(
+                e, reply=reply, stage_after=stage_after, language_after=after.language, shown=shown,
+                options=options, handover=handover, prev_reply=prev_reply,
+            )
+            checks["runtime"] = not error
+            provider_error = out.provider_error if out is not None else None
+            if not provider_error and (getattr(interpret, "errors", 0) or (planner is not None and planner.errors)):
+                provider_error = "ai-off" if AI_OFF else "interpreter/planner"
+            budgets = [b for b in (before.filters.budget, after.filters.budget) if b] + list(e.get("allowed_amounts", []))
+            hard = hard_failures(
+                reply, shown=shown, options=options, facts=facts, action=action, filters=after.filters,
+                # Gold customers name products in free text (no quoted references), so the
+                # unknown-reference check (meant for reply-to/quotes) does not apply here.
+                budgets=budgets, known_ids=None, handover=handover, stage_after=stage_after,
+                silent_stage=stage_before == "human",
+            )
+            draft_used, draft_problems = draft_fields(out)
+            product_keys = ("products", "products_any", "products_allowed", "max_products")
+            product_checks = [checks[k] for k in ("products", "products any", "products allowed", "max products")
+                              if k in checks]
+            rows.append({
+                "scenario": scenario["id"],
+                "turn": index,
+                "language": scenario.get("language") or scenario_language(scenario),
+                "persona": scenario.get("persona"),
+                "text": turn["text"],
+                "prev_text": prev_text,
+                "gate": True,
+                "reference_expected": False,
+                "language_expected": "reply_language" in e,
+                "clarify_expected": False,
+                "filter_expected": False,
+                "context_expected": False,
+                "intent_expected": False,
+                "products_expected": any(k in e for k in product_keys),
+                "expected_products": e.get("products", e.get("products_any")),
+                "unsupported": False,
+                "input_stage": stage_before,
+                "stage_after": stage_after,
+                "onboarding": stage_before in ("idle", "language", "choice"),
+                "passed": all(checks.values()) and not any(hard.values()),
+                "failures": [k for k, v in checks.items() if not v] + [k for k, v in hard.items() if v],
+                "intent_passed": False,
+                "filter_passed": False,
+                "products_passed": all(product_checks) if product_checks else False,
+                "clarify_passed": False,
+                "language_passed": checks.get("reply language", False),
+                "action": action,
+                "resolved_by": resolved,
+                "model_calls": getattr(interpret, "calls", 0) + (planner.calls if planner is not None else 0),
+                "reply": reply,
+                "actual_products": shown,
+                "option_products": options,
+                "hard_failures": {k: v for k, v in hard.items() if v},
+                "detected_grounding_violations": hard["unbacked_price"] + hard["unbacked_title"]
+                + hard["unavailable_advertised"],
+                "provider_error": provider_error,
+                "simulated_provider_errors": 0,
+                "draft_used": draft_used,
+                "draft_problems": draft_problems,
+                "latency_ms": elapsed,
+                "error": error,
+            })
+            row = rows[-1]
+
+            if out is not None:
+                state, stage = out.state, out.stage
+                if record_delivery and reply and stage == "assistant":
+                    try:
+                        state = record_delivery(
+                            state,
+                            epoch=state.epoch,
+                            shown_ids=shown or options,
+                            colour=state.filters.colour,
+                            text_message_id=f"t{index}",
+                            references=[
+                                {"message_id": f"t{index}-p{img.product_id}", "product_id": img.product_id,
+                                 "colour_key": img.colour_key}
+                                for img in out.images
+                            ],
+                        )
+                    except Exception as exc:  # noqa: BLE001
+                        row["error"] = row["error"] or f"record_delivery {type(exc).__name__}: {exc}"[:200]
+                        row["passed"] = False
+                        row["failures"].append("runtime")
+            history.append(HistoryLine("customer", turn["text"][:300]))
+            if reply:
+                history.append(HistoryLine("assistant", reply[:300]))
+            prev_reply, prev_text = reply, turn["text"]
+    return rows
+
+
+# ============================================================================================
 # Metrics, report, CLI
 # ============================================================================================
 
@@ -887,6 +1320,55 @@ def summarize(rows, guards):
         "errors": sum(bool(r["error"]) for r in rows),
         "latency_p50_ms": round(statistics.median(latency), 2) if latency else 0,
         "latency_p95_ms": round(latency[int((len(latency) - 1) * 0.95)], 2) if latency else 0,
+        **conversation_metrics(rows),
+        **draft_metrics(rows),
+    }
+
+
+def _rate(passed, total):
+    return f"{passed}/{total} ({round(100 * passed / total) if total else 0}%)"
+
+
+def _group_rates(rows, key):
+    groups = {}
+    for r in rows:
+        value = r.get(key)
+        if value:
+            groups.setdefault(value, []).append(bool(r["passed"]))
+    return {k: _rate(sum(v), len(v)) for k, v in sorted(groups.items())}
+
+
+def conversation_metrics(rows):
+    convs = {}
+    for r in rows:
+        convs.setdefault(r["scenario"], []).append(bool(r["passed"]))
+    out = {
+        "conversations_passed": _rate(sum(all(v) for v in convs.values()), len(convs)),
+        "pass_rate_by_language": _group_rates(rows, "language"),
+    }
+    if any(r.get("persona") for r in rows):
+        out["pass_rate_by_persona"] = _group_rates(rows, "persona")
+    return out
+
+
+def draft_reason(problem):
+    """Group checker problems by their kind: 'unbacked price ₹500' -> 'unbacked price'."""
+    head = re.split(r"[:(₹0-9\"']", str(problem), maxsplit=1)[0]
+    return re.sub(r"\s+", " ", head).strip(" -,.").lower()[:60] or "other"
+
+
+def draft_metrics(rows):
+    """v3 drafted replies: used / rejected by the checker, and the top rejection reasons.
+    Zero for engines whose DialogueOutput has no draft_used/draft_problems (v2)."""
+    used = sum(1 for r in rows if r.get("draft_used"))
+    rejected = [r for r in rows if r.get("draft_problems") and not r.get("draft_used")]
+    reasons = Counter(draft_reason(p) for r in rejected for p in r["draft_problems"])
+    total = used + len(rejected)
+    return {
+        "draft_used": used,
+        "draft_rejected": len(rejected),
+        "draft_acceptance": _rate(used, total),
+        "top_draft_rejection_reasons": dict(reasons.most_common(5)),
     }
 
 
@@ -913,6 +1395,10 @@ LABELS = [
     ("Runtime errors", "errors"),
     ("Median latency (ms)", "latency_p50_ms"),
     ("95th percentile latency (ms)", "latency_p95_ms"),
+    ("Conversations with every turn passed", "conversations_passed"),
+    ("Drafted replies used (v3)", "draft_used"),
+    ("Drafted replies rejected by the checker (v3)", "draft_rejected"),
+    ("Draft acceptance (used / drafted)", "draft_acceptance"),
 ]
 
 
@@ -983,6 +1469,8 @@ def report(result, baseline=None):
         (
             "The configured cloud AI interpreted synthetic text. Product results came from fixed synthetic inventory."
             if result["mode"] == "live-ai"
+            else "AI off: every model/planner call failed on purpose, measuring what customers get in an outage."
+            if result["mode"] == "ai-off"
             else (
                 "Scripted actions stand in for the model. Offline mode measures rules, state, search, references and rendering; it does not measure AI intent quality."
                 if kind == "dialogue"
@@ -990,10 +1478,22 @@ def report(result, baseline=None):
             )
         ),
         "",
+        *(
+            ["Fixture: **gold set** (outcome expectations only: stage/handover, products shown, reply language, "
+             "phrases, no menu loop, no 'didn't understand'; no scripted actions).", ""]
+            if result["metadata"].get("fixture_kind") == "gold" else []
+        ),
         "| Metric | Result |",
         "|---|---:|",
     ]
-    lines += [f"| {label} | {m[key]} |" for label, key in LABELS]
+    lines += [f"| {label} | {m.get(key, '—')} |" for label, key in LABELS]
+    for title, key in (("Pass rate by language", "pass_rate_by_language"), ("Pass rate by persona", "pass_rate_by_persona")):
+        if m.get(key):
+            lines += ["", f"### {title}", "", "| Group | Turns passed |", "|---|---:|",
+                      *[f"| {k} | {v} |" for k, v in m[key].items()]]
+    if m.get("top_draft_rejection_reasons"):
+        lines += ["", "### Top draft rejection reasons", "", "| Reason | Count |", "|---|---:|",
+                  *[f"| {_cell(k)} | {v} |" for k, v in m["top_draft_rejection_reasons"].items()]]
     lines += [
         "",
         "Ratios use only the turns where the check applies; `passed` uses all turns. Turns the engine cannot run (onboarding stages, quotes, forwarded or stock-change inputs for the version-1 engine) are counted as failures, not dropped. Provider errors are counted apart from semantic failures; scripted (simulated) provider errors are not provider errors.",
@@ -1039,29 +1539,63 @@ def report(result, baseline=None):
     return "\n".join(lines)
 
 
-async def run_benchmark(fixtures=DEFAULT_FIXTURES, *, engine_file=None, live_ai=False, max_turns=0,
-                        label="current engine"):
-    args = argparse.Namespace(live_ai=live_ai, max_turns=max_turns)
-    data = json.loads(Path(fixtures).read_text())
+async def run_benchmark(fixtures=DEFAULT_FIXTURES, *, engine_file=None, live_ai=False, ai_off=False,
+                        engine_version=None, max_turns=0, label="current engine", engine=None):
+    """One benchmark run. `ai_off` implies live mode with every AI call failing. Gold fixtures
+    are live-only (no scripted actions): offline mode raises SystemExit."""
+    global AI_OFF
+    live_ai = live_ai or ai_off
+    data = load_fixture(fixtures)
+    gold = is_gold(data)
+    if gold and not live_ai:
+        raise SystemExit(
+            "The gold set grades outcomes and has no scripted actions, so it cannot run offline. "
+            "Use --live-ai (configured AI) or --ai-off (outage path, no AI calls)."
+        )
     guards = await adapter_self_check(make_models(data["inventory"]))
     guards += await catalogue_self_check(data["inventory"])
-    engine = load_engine(engine_file)
-    kind = engine_kind(engine)
-    rows = await (run_dialogue if kind == "dialogue" else run_legacy)(engine, data, args)
+    previous_ai_off, AI_OFF = AI_OFF, bool(ai_off or AI_OFF)
+    planner = PlannerCounter(live=live_ai and not AI_OFF)
+    args = argparse.Namespace(live_ai=live_ai, max_turns=max_turns, planner=planner)
+    try:
+        with pinned_settings(engine_version=engine_version, shop=data.get("shop") if gold else None,
+                             ai_off=AI_OFF), patched_planner(planner):
+            engine = engine or load_engine(engine_file)
+            kind = engine_kind(engine)
+            if gold and kind != "dialogue":
+                raise SystemExit("The gold set needs a dialogue engine (handle_turn); the legacy engine cannot run it.")
+            if gold:
+                rows = await run_gold(engine, data, args)
+            else:
+                rows = await (run_dialogue if kind == "dialogue" else run_legacy)(engine, data, args)
+            ai_off_run = AI_OFF
+    finally:
+        AI_OFF = previous_ai_off
     model = None
-    if live_ai:
+    if live_ai and not ai_off_run:
         from app.config import get_settings
 
-        model = get_settings().ai_model
+        settings = get_settings()
+        model = f"{settings.ai_model} (primary: {getattr(settings, 'ai_primary', 'groq')})"
+    if ai_off_run:
+        mode = "ai-off"
+    elif live_ai:
+        mode = "live-ai"
+    else:
+        mode = "offline-scripted-actions" if kind == "dialogue" else "offline-fixture-intent"
     return {
-        "mode": "live-ai" if live_ai else ("offline-scripted-actions" if kind == "dialogue" else "offline-fixture-intent"),
+        "mode": mode,
         "metadata": {
             "generated_at_utc": datetime.now(UTC).isoformat(),
+            "fixture_kind": "gold" if gold else "corpus",
             "corpus_version": data.get("corpus_version", 1),
+            "gold_version": data.get("gold_version"),
             "fixture_sha256": hashlib.sha256(Path(fixtures).read_bytes()).hexdigest(),
             "engine_kind": kind,
-            "engine": engine_file or engine.__name__,
-            "model": model or ("none (scripted actions)" if kind == "dialogue" else "none (fixture intents)"),
+            "engine": engine_file or getattr(engine, "__name__", "engine"),
+            "engine_version": engine_version or "default (settings)",
+            "model": model or ("none (AI off)" if ai_off_run else
+                               "none (scripted actions)" if kind == "dialogue" else "none (fixture intents)"),
             "interpreter_max_completion_tokens": (1024 if kind == "dialogue" else 400) if live_ai else None,
         },
         "label": label,
@@ -1071,14 +1605,15 @@ async def run_benchmark(fixtures=DEFAULT_FIXTURES, *, engine_file=None, live_ai=
 
 
 async def run(args):
-    data = json.loads(Path(args.fixtures).read_text())
+    data = load_fixture(args.fixtures)
     if args.self_check_only:
         legacy = await adapter_self_check(make_models(data["inventory"]))
         dialogue = await catalogue_self_check(data["inventory"])
         print(json.dumps({"adapter_guard_checks_passed": legacy, "catalogue_guard_checks_passed": dialogue}))
         return
     result = await run_benchmark(
-        args.fixtures, engine_file=args.engine_file, live_ai=args.live_ai, max_turns=args.max_turns, label=args.label
+        args.fixtures, engine_file=args.engine_file, live_ai=args.live_ai, ai_off=args.ai_off,
+        engine_version=args.engine_version, max_turns=args.max_turns, label=args.label,
     )
     if args.compare_results:
         result["comparison"] = json.loads(Path(args.compare_results).read_text())
@@ -1110,7 +1645,10 @@ def main():
     p.add_argument("--fixtures", default=str(DEFAULT_FIXTURES))
     p.add_argument("--engine-file", help="Saved module for a before/after baseline (dialogue or legacy)")
     p.add_argument("--live-ai", action="store_true", help="Use configured cloud AI on synthetic text; no WhatsApp")
-    p.add_argument("--ai-off", action="store_true", help="With --live-ai: every AI call fails (outage/fallback path)")
+    p.add_argument("--ai-off", action="store_true", help="Live mode where every AI call fails (outage/fallback path); "
+                   "no network AI calls are made")
+    p.add_argument("--engine-version", choices=["v2", "v3"], default=None,
+                   help="Set settings.whatsapp_engine (and WHATSAPP_ENGINE) for this run")
     p.add_argument("--self-check-only", action="store_true", help="Run adapter/catalogue guards without calling AI")
     p.add_argument("--compare-results", help="Earlier JSON results (another mode) to include beside this run")
     p.add_argument("--baseline-results", help="Earlier JSON results to render as a before/after delta table")
@@ -1120,9 +1658,7 @@ def main():
     p.add_argument("--report", default=None, help="Markdown report path (nothing written when omitted)")
     parsed = p.parse_args()
     if parsed.ai_off:
-        AI_OFF = True  # noqa: F841 - module global read by LiveInterpreter
-        globals()["AI_OFF"] = True
-        parsed.live_ai = True
+        parsed.live_ai = True  # run_benchmark sets the AI_OFF global for the run
     asyncio.run(run(parsed))
 
 
