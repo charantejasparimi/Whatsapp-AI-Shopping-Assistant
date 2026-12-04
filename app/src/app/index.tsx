@@ -131,11 +131,7 @@ function SideCard({ href, chips = [], Icon, title, subtitle }: CardProps) {
       onPress={() => router.push(href)}
       style={({ pressed }) => [styles.card, { overflow: 'hidden', borderWidth: 1.5, borderColor: c.border }, pressed && { opacity: 0.92 }]}>
       <LinearGradient colors={c.gradient} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={StyleSheet.absoluteFill} />
-      {href === '/orders' ? (
-        <Txt style={styles.sparkle} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-          ✦
-        </Txt>
-      ) : null}
+
       <View style={styles.cardTop}>
         <View style={[styles.iconBox, { backgroundColor: c.iconBg }]}>
           <Icon size={30} color={c.icon} />
@@ -181,6 +177,5 @@ const styles = StyleSheet.create({
   cardTitle: { fontSize: 32, color: '#fff', letterSpacing: -0.3 },
   cardSub: { fontSize: 15, marginTop: 4 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 14 },
-  sparkle: { position: 'absolute', right: 26, bottom: 18, fontSize: 30, color: '#FFFFFF', opacity: 0.85 },
   chip: { backgroundColor: 'rgba(255,255,255,0.2)', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999 },
 });
