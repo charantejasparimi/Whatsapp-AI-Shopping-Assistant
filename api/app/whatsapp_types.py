@@ -248,6 +248,11 @@ class DialogueInput:
     reply_to_id: str | None = None
     quoted_text: str | None = None
     is_forwarded: bool = False
+    # This customer's recent requests (newest first), filled by the adapter so the bot can answer
+    # "what's my order status?": [{"kind","status","title","colour","size","quantity","price","created_at"}].
+    customer_requests: tuple[dict[str, Any], ...] = ()
+    # The chat went quiet (10+ min) but its earlier context was kept: offer "continue or start new".
+    returning: bool = False
 
 
 @dataclass(frozen=True)
