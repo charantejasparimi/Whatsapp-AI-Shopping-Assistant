@@ -329,7 +329,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
   },
-  colourChipOn: { backgroundColor: '#FBE9DB', borderWidth: 2, borderColor: colors.stock },
+  colourChipOn: { backgroundColor: colors.stockTint, borderWidth: 2, borderColor: colors.stock },
   noneSwatch: { borderStyle: 'dashed', borderColor: colors.muted, borderWidth: 1.5 },
   swatch: { width: 18, height: 18, borderRadius: 999, borderWidth: 1, borderColor: 'rgba(0,0,0,0.25)' },
   addChip: {

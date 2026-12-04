@@ -1,19 +1,29 @@
-// Colours and type from the Tailor Shop Admin design canvas.
+// "Midnight lime" theme: black-to-charcoal Stock, electric blue Orders, neon-lime accents.
 export const colors = {
-  ground: '#F5F3EE',
-  ink: '#1C1B1A',
-  muted: '#6A665E',
-  line: '#E4E0D6',
-  border: '#D8D3C7',
-  chip: '#E9E5DA',
+  ground: '#F6F7F2',
+  ink: '#16181D',
+  muted: '#646A5C',
+  line: '#E3E6DC',
+  border: '#D3D8C8',
+  chip: '#ECEFE4',
   card: '#FFFFFF',
-  stock: '#B04A00',
-  stockDeep: '#7A3300',
-  orders: '#1F5FA8',
-  ordersDeep: '#174A85',
+  stock: '#16181D',
+  stockDeep: '#2A2F38', // text/accent on light backgrounds
+  stockTint: '#EEF6D6', // selected chip / highlighted card on light backgrounds
+  lime: '#C6F432', // neon accent (on dark, or as a fill with onLime text)
+  onLime: '#1B2405',
+  orders: '#2F7CF6',
+  ordersDeep: '#1D5BC7',
+  ordersTint: '#E3EDFE',
   ok: '#1E6B45',
-  danger: '#8E2A21',
-  dangerBg: '#F8E4E1',
+  danger: '#B3261E',
+  dangerBg: '#FBE4E2',
+} as const;
+
+// Header gradients (top-left -> bottom-right).
+export const gradients = {
+  stock: ['#16181D', '#2B313B'] as const,
+  orders: ['#2F7CF6', '#1E4FB8'] as const,
 } as const;
 
 export type Weight = 400 | 500 | 600 | 700;

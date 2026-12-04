@@ -186,7 +186,7 @@ export default function StockOptions() {
                   <Txt weight={700} numberOfLines={1} style={{ fontSize: 13, color: on ? '#fff' : colors.stockDeep }}>
                     {t(`catalog.group_${value}`)}
                   </Txt>
-                  <Txt weight={600} style={{ fontSize: 11, color: on ? '#FFE3CC' : colors.muted }}>
+                  <Txt weight={600} style={{ fontSize: 11, color: on ? colors.lime : colors.muted }}>
                     {options.data ? count(value) : ' '}
                   </Txt>
                 </Pressable>

@@ -4,7 +4,9 @@ import { Pressable, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 
-import { colors } from '@/theme';
+import { LinearGradient } from 'expo-linear-gradient';
+
+import { colors, gradients } from '@/theme';
 
 import { ChevronLeft } from './icons';
 import { LanguageSwitch } from './language-switch';
@@ -28,30 +30,37 @@ export function SideScreen({
   children?: ReactNode;
 }) {
   const { t } = useTranslation();
+  // Stock: black -> charcoal with neon-lime accents. Orders: electric blue gradient.
+  const isStock = color === colors.stock;
+  const fill = isStock ? gradients.stock : color === colors.orders ? gradients.orders : ([color, deep] as const);
+  const accent = isStock ? colors.lime : '#fff';
   return (
     <SafeAreaView edges={['bottom']} style={styles.screen}>
-      <SafeAreaView edges={['top']} style={[styles.header, { backgroundColor: color }]}>
-        <View style={styles.headerRow}>
-          <Link href="/" asChild>
-            <Pressable accessibilityRole="link" style={styles.back}>
-              <ChevronLeft />
-              <Txt weight={600} style={{ color: '#fff', fontSize: 15 }}>
-                {t('common.home')}
-              </Txt>
-            </Pressable>
-          </Link>
-          <LanguageSwitch variant="onColor" activeColor={deep} />
-        </View>
-        <View style={styles.titleRow}>
-          <View style={{ flex: 1, minWidth: 0 }}>
-            <Txt weight={700} style={styles.title} accessibilityRole="header">
-              {title}
-            </Txt>
-            {subtitle ? <Txt style={styles.subtitle}>{subtitle}</Txt> : null}
+      <LinearGradient colors={fill} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.header}>
+        <SafeAreaView edges={['top']}>
+          <View style={styles.headerRow}>
+            <Link href="/" asChild>
+              <Pressable accessibilityRole="link" style={styles.back}>
+                <ChevronLeft color={accent} />
+                <Txt weight={600} style={{ color: accent, fontSize: 15 }}>
+                  {t('common.home')}
+                </Txt>
+              </Pressable>
+            </Link>
+            <LanguageSwitch variant="onColor" activeColor={deep} />
           </View>
-          {action}
-        </View>
-      </SafeAreaView>
+          <View style={styles.titleRow}>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Txt weight={700} style={styles.title} accessibilityRole="header">
+                {title}
+              </Txt>
+              {isStock ? <View style={styles.underline} /> : null}
+              {subtitle ? <Txt style={styles.subtitle}>{subtitle}</Txt> : null}
+            </View>
+            {action}
+          </View>
+        </SafeAreaView>
+      </LinearGradient>
       <View style={styles.body}>{children}</View>
     </SafeAreaView>
   );
@@ -64,6 +73,7 @@ const styles = StyleSheet.create({
   back: { flexDirection: 'row', alignItems: 'center', gap: 2, minHeight: 48 },
   titleRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 12 },
   title: { color: '#fff', fontSize: 30, letterSpacing: -0.3, marginTop: 4 },
-  subtitle: { color: '#fff', fontSize: 14, opacity: 0.95, marginTop: 2 },
+  subtitle: { color: '#E8ECEF', fontSize: 14, marginTop: 4 },
+  underline: { width: 36, height: 4, borderRadius: 2, backgroundColor: colors.lime, marginTop: 4 },
   body: { flex: 1 },
 });

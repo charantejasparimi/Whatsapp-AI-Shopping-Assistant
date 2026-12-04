@@ -155,7 +155,7 @@ export default function StockList() {
               setDismissed(params.archived ?? null);
             }}
             style={styles.snackBtn}>
-            <Txt weight={700} style={{ color: '#FFB98A' }}>
+            <Txt weight={700} style={{ color: colors.lime }}>
               {t('stock.undo')}
             </Txt>
           </Pressable>
@@ -166,8 +166,8 @@ export default function StockList() {
         accessibilityRole="button"
         onPress={() => router.push('/stock/new')}
         style={({ pressed }) => [styles.fab, { bottom: 24 + insets.bottom }, pressed && { opacity: 0.9 }]}>
-        <PlusIcon />
-        <Txt weight={700} style={{ color: '#fff', fontSize: 16 }}>
+        <PlusIcon color={colors.onLime} />
+        <Txt weight={700} style={{ color: colors.onLime, fontSize: 16 }}>
           {t('stock.add')}
         </Txt>
       </Pressable>
@@ -176,8 +176,8 @@ export default function StockList() {
 }
 
 function Chip({ label, on, warn, onPress }: { label: string; on: boolean; warn?: boolean; onPress: () => void }) {
-  const bg = on ? colors.ink : warn ? '#FBE9DB' : '#fff';
-  const fg = on ? '#fff' : warn ? colors.stockDeep : colors.ink;
+  const bg = on ? colors.ink : warn ? '#FFF1C7' : '#fff';
+  const fg = on ? '#fff' : warn ? '#6B4E00' : colors.ink;
   return (
     <Pressable
       accessibilityRole="button"
@@ -309,11 +309,11 @@ const styles = StyleSheet.create({
     height: 56,
     paddingHorizontal: 22,
     borderRadius: 999,
-    backgroundColor: colors.stock,
+    backgroundColor: colors.lime,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    shadowColor: '#783200',
+    shadowColor: '#16181D',
     shadowOpacity: 0.28,
     shadowRadius: 16,
     shadowOffset: { width: 0, height: 6 },

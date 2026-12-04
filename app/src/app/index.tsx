@@ -9,7 +9,9 @@ import { LanguageSwitch } from '@/components/language-switch';
 import { Txt } from '@/components/txt';
 import { useOrderSummary } from '@/lib/orders';
 import { useSummary } from '@/lib/stock';
-import { colors } from '@/theme';
+import { LinearGradient } from 'expo-linear-gradient';
+
+import { colors, gradients } from '@/theme';
 
 // Home: two separate sides, Stock (orange) and Orders (blue). Nothing else.
 export default function Home() {
@@ -86,17 +88,24 @@ type CardProps = {
 
 function SideCard({ href, color, deep, chips = [], Icon, title, subtitle }: CardProps) {
   const { t } = useTranslation();
+  const isStock = href === '/stock';
   return (
     <Pressable
       accessibilityRole="link"
       accessibilityLabel={t('home.open', { name: title })}
       onPress={() => router.push(href)}
-      style={({ pressed }) => [styles.card, { backgroundColor: color }, pressed && { opacity: 0.92 }]}>
+      style={({ pressed }) => [styles.card, { backgroundColor: color, overflow: 'hidden' }, pressed && { opacity: 0.92 }]}>
+      <LinearGradient
+        colors={isStock ? gradients.stock : gradients.orders}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 1, y: 1 }}
+        style={StyleSheet.absoluteFill}
+      />
       <View style={styles.cardTop}>
-        <View style={styles.iconBox}>
-          <Icon size={30} color="#fff" />
+        <View style={[styles.iconBox, isStock && { backgroundColor: colors.lime }]}>
+          <Icon size={30} color={isStock ? colors.onLime : '#fff'} />
         </View>
-        <ChevronRight />
+        <ChevronRight color={isStock ? colors.lime : '#fff'} />
       </View>
       <View>
         <Txt weight={700} style={styles.cardTitle}>
@@ -106,8 +115,8 @@ function SideCard({ href, color, deep, chips = [], Icon, title, subtitle }: Card
         {chips.length ? (
           <View style={styles.chips}>
             {chips.map((c) => (
-              <View key={c.label} style={[styles.chip, c.strong && { backgroundColor: '#fff' }]}>
-                <Txt weight={c.strong ? 700 : 600} style={{ fontSize: 13, color: c.strong ? deep : '#fff' }}>
+              <View key={c.label} style={[styles.chip, c.strong && { backgroundColor: isStock ? colors.lime : '#fff' }]}>
+                <Txt weight={c.strong ? 700 : 600} style={{ fontSize: 13, color: c.strong ? (isStock ? colors.onLime : deep) : '#fff' }}>
                   {c.label}
                 </Txt>
               </View>
