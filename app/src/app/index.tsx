@@ -1,4 +1,5 @@
-import { router } from 'expo-router';
+import { useCallback } from 'react';
+import { router, useFocusEffect } from 'expo-router';
 import type { ComponentType } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -10,6 +11,7 @@ import { Txt } from '@/components/txt';
 import { useOrderSummary } from '@/lib/orders';
 import { useSummary } from '@/lib/stock';
 import { LinearGradient } from 'expo-linear-gradient';
+import { setStatusBarStyle } from 'expo-status-bar';
 
 import { colors } from '@/theme';
 
@@ -21,6 +23,13 @@ export default function Home() {
     day: 'numeric',
     month: 'long',
   }).format(new Date());
+  // Light clock/battery icons only while Home (dark background) is on screen.
+  useFocusEffect(
+    useCallback(() => {
+      setStatusBarStyle('light');
+      return () => setStatusBarStyle('dark');
+    }, []),
+  );
   const stock = useSummary().data;
   const stockChips = stock
     ? [
@@ -37,12 +46,21 @@ export default function Home() {
     : [];
 
   return (
+    <View style={{ flex: 1 }}>
+    {/* Wine velvet: berry -> plum -> midnight, so the light Stock/Orders tiles glow. */}
+    <LinearGradient
+      colors={['#5A1430', '#25122E', '#0F1020']}
+      locations={[0, 0.5, 1]}
+      start={{ x: 0, y: 0 }}
+      end={{ x: 1, y: 1 }}
+      style={StyleSheet.absoluteFill}
+    />
     <SafeAreaView style={styles.screen}>
       <View style={[styles.top, { justifyContent: 'space-between' }]}>
         <Pressable accessibilityRole="link" onPress={() => router.push('/whatsapp')} style={{ minHeight: 44, justifyContent: 'center', paddingRight: 8 }}>
-          <Txt weight={700} style={{ color: '#117C60', fontSize: 15 }}>WhatsApp</Txt>
+          <Txt weight={700} style={{ color: '#7EE2B8', fontSize: 15 }}>WhatsApp</Txt>
         </Pressable>
-        <LanguageSwitch />
+        <LanguageSwitch variant="onColor" activeColor="#5A1430" />
       </View>
 
       <View>
@@ -73,6 +91,7 @@ export default function Home() {
         chips={orderChips}
       />
     </SafeAreaView>
+    </View>
   );
 }
 
@@ -152,10 +171,10 @@ function SideCard({ href, chips = [], Icon, title, subtitle }: CardProps) {
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.ground, paddingHorizontal: 20, paddingTop: 12, paddingBottom: 24, gap: 14 },
+  screen: { flex: 1, paddingHorizontal: 20, paddingTop: 12, paddingBottom: 24, gap: 14 },
   top: { flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center' },
-  date: { fontSize: 13, color: colors.muted },
-  hello: { fontSize: 28, letterSpacing: -0.3, marginTop: 2 },
+  date: { fontSize: 13, color: '#E3B5C6' },
+  hello: { fontSize: 28, letterSpacing: -0.3, marginTop: 2, color: '#fff' },
   card: { flex: 1, borderRadius: 24, padding: 22, justifyContent: 'space-between' },
   cardTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' },
   iconBox: {
