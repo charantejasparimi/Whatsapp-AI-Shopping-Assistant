@@ -97,15 +97,21 @@ def turn(text, state, planner, cat=None, interpret=no_model, **kw):
 # ---------------------------------------------------------------- steps
 
 
-def test_order_named_item_with_colour_and_size_hands_over_with_summary():
+def test_order_named_item_with_colour_and_size_asks_quantity_then_summarises():
     planner = Plans(plan(step("order", ids=[1], colour="blue", size="XL"),
                          draft="Adidas Cotton Hoodie blue XL ₹799, owner ki pampanu!"))
     state = DialogueState(language="tenglish", last_results=[1, 2])
     out = turn("adidas hoodie blue XL teesukuntanu", state, planner)
-    assert out.handover and out.stage == "human"
+    assert not out.handover and out.stage == "assistant"
     assert "Adidas Cotton Hoodie" in out.reply and "₹799" in out.reply and "XL" in out.reply
+    assert "Enni kavali?" in out.reply
+    assert not out.draft_used  # never a draft over an order
+    assert out.state.expect is not None and out.state.expect.kind == "order" and out.state.expect.field == "quantity"
+    out = turn("2 pieces", out.state, Plans())  # answered without the planner
+    assert not out.handover and out.stage == "assistant"
     assert out.reply.startswith(t("order_summary", "tenglish", item="X", price="Y").split("X")[0])
-    assert not out.draft_used  # never a draft over an order handover
+    assert "× 2" in out.reply and "Inka emaina kavala?" in out.reply
+    assert out.leads[0]["kind"] == "order" and out.leads[0]["quantity"] == 2 and out.leads[0]["size_label"] == "XL"
     assert out.state.expect is None
 
 

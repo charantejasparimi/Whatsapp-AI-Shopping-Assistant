@@ -448,3 +448,43 @@ def test_simulator_human_stage_answers_every_shop_question(sim, monkeypatch):
     assert out["stage"] == "human" and out["messages"][-1]["direction"] == "out"
     assert "Main Road" in text and "10am to 9pm" in text and "9876543210" in text
     assert out["state"] == prev["state"]  # facts do not use up the acknowledgement
+
+
+def test_simulator_passes_returning_and_synthetic_has_no_requests(sim):
+    prev = {"stage": "idle", "state": DialogueState(language="en").model_dump(mode="json"), "messages": []}
+    turn(sim, "hi", prev, returning=True, contact_id=5)
+    assert sim.seen[-1].returning is True and sim.seen[-1].customer_requests == ()
+    turn(sim, "hi", prev)
+    assert sim.seen[-1].returning is False
+    assert sim.post("/whatsapp/agent/simulate", json={"text": "x", "contact_id": 0}).status_code == 422
+
+
+def test_simulator_shop_reads_the_contacts_requests(sim, monkeypatch):
+    rolled = []
+
+    class FakeSession:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        async def rollback(self):
+            rolled.append(True)
+
+    asked = []
+    found = ({"kind": "order", "status": "new", "title": "Hoodie", "colour": "Blue", "size": "M",
+              "quantity": 2, "price": 799.0, "created_at": "2026-12-04T12:00:00+00:00"},)
+
+    async def fake_requests(db, contact_id):
+        asked.append(contact_id)
+        return found
+
+    monkeypatch.setattr(agent, "get_sessionmaker", lambda: FakeSession)
+    monkeypatch.setattr(agent, "SqlCatalogue", lambda db: None)
+    monkeypatch.setattr(agent, "customer_requests", fake_requests)
+    prev = {"stage": "idle", "state": {}, "messages": []}
+    turn(sim, "hi", prev, catalogue="shop", contact_id=7)
+    assert asked == [7] and sim.seen[-1].customer_requests == found and rolled
+    turn(sim, "hi", prev, catalogue="shop")  # no contact: nothing read
+    assert asked == [7] and sim.seen[-1].customer_requests == ()

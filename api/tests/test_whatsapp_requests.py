@@ -69,11 +69,17 @@ def say(text, state, script=None, cat=None, planner=None, **kw):
 # ---------------------------------------------------------------- dialogue leads
 
 
-def test_order_handover_emits_an_order_lead():
+def without_quantity(leads):
+    """Lead dicts minus the optional quantity (the dialogue may or may not set it; default 1)."""
+    return [{k: v for k, v in lead.items() if k != "quantity"} for lead in leads]
+
+
+def test_order_emits_an_order_lead():
+    # Orders no longer have to hand the chat over; the lead is what reaches the owner.
     out = say("teesukuntanu", DialogueState(language="tenglish", last_results=[2], selected=2))
-    assert out.handover
-    assert out.leads == [{"kind": "order", "product_id": 2, "colour_key": "wine", "size_label": "M",
-                          "price": Decimal("200"), "note": None}]
+    assert without_quantity(out.leads) == [{"kind": "order", "product_id": 2, "colour_key": "wine",
+                                            "size_label": "M", "price": Decimal("200"), "note": None}]
+    assert out.leads[0].get("quantity", 1) == 1
 
 
 def test_details_of_one_product_emits_an_interest_lead():
@@ -96,9 +102,9 @@ def test_service_handover_emits_a_service_lead_in_english():
                           service=ServiceFields(kind="printing", design="logo", quantity=20, sizes="M", date="Sunday"))
     out = say("ok", state)
     assert out.handover
-    assert out.leads == [{"kind": "service", "product_id": None, "colour_key": None, "size_label": None,
-                          "price": None,
-                          "note": "Printing; design: logo; quantity: 20; sizes: M; date: Sunday"}]
+    assert without_quantity(out.leads) == [{"kind": "service", "product_id": None, "colour_key": None,
+                                            "size_label": None, "price": None,
+                                            "note": "Printing; design: logo; quantity: 20; sizes: M; date: Sunday"}]
 
 
 def test_search_results_emit_no_lead():
@@ -116,7 +122,7 @@ def test_v3_merges_leads_from_steps(monkeypatch):
         return PlanOutcome(plan=PlanResult(steps=[Step(action="order", product_ids=[2])]))
 
     out = say("idi teesukuntanu", DialogueState(language="tenglish", last_results=[2]), planner=planner)
-    assert out.handover and [lead["kind"] for lead in out.leads] == ["order"]
+    assert [lead["kind"] for lead in out.leads] == ["order"]
 
 
 # ---------------------------------------------------------------- lead de-duplication
@@ -124,19 +130,21 @@ def test_v3_merges_leads_from_steps(monkeypatch):
 NOW = datetime(2026, 12, 4, 12, 0, tzinfo=UTC)
 
 
-def lead(kind="interest", pid=1, colour=None, size=None, price=Decimal("80"), note=None):
-    return {"kind": kind, "product_id": pid, "colour_key": colour, "size_label": size, "price": price, "note": note}
+def lead(kind="interest", pid=1, colour=None, size=None, price=Decimal("80"), note=None, **extra):
+    return {"kind": kind, "product_id": pid, "colour_key": colour, "size_label": size, "price": price, "note": note,
+            **extra}
 
 
-def row(id, kind="interest", pid=1, colour=None, size=None, status="new", age=timedelta(hours=1), note=None):
+def row(id, kind="interest", pid=1, colour=None, size=None, status="new", age=timedelta(hours=1), note=None,
+        quantity=1):
     return {"id": id, "kind": kind, "product_id": pid, "colour_key": colour, "size_label": size,
-            "status": status, "created_at": NOW - age, "note": note}
+            "status": status, "created_at": NOW - age, "note": note, "quantity": quantity}
 
 
 def test_new_interest_is_inserted():
     ops = plan_leads([], [lead()], NOW)
     assert ops == [("insert", {"kind": "interest", "product_id": 1, "colour_key": None, "size_label": None,
-                               "price": Decimal("80"), "note": None})]
+                               "price": Decimal("80"), "quantity": 1, "note": None})]
 
 
 def test_interest_skipped_when_new_interest_or_order_exists():
@@ -152,7 +160,21 @@ def test_interest_added_again_after_24h_or_when_done():
 def test_same_open_order_within_24h_updates_the_row():
     ops = plan_leads([row(7, kind="order", colour="blue", size="M", status="new")],
                      [lead("order", colour="blue", size="M", price=Decimal("86"))], NOW)
-    assert ops == [("update", 7, {"price": Decimal("86"), "status": "new", "updated_at": NOW})]
+    assert ops == [("update", 7, {"price": Decimal("86"), "quantity": 1, "status": "new", "updated_at": NOW})]
+
+
+def test_order_quantity_is_stored_and_an_updated_open_order_takes_the_new_quantity():
+    ops = plan_leads([], [lead("order", colour="blue", size="M", quantity=3)], NOW)
+    assert ops[0][0] == "insert" and ops[0][1]["quantity"] == 3
+    ops = plan_leads([row(7, kind="order", colour="blue", size="M", quantity=3)],
+                     [lead("order", colour="blue", size="M", price=Decimal("86"), quantity=2)], NOW)
+    assert ops == [("update", 7, {"price": Decimal("86"), "quantity": 2, "status": "new", "updated_at": NOW})]
+
+
+@pytest.mark.parametrize("bad", [0, -1, 10_001, "two", None, True, 2.5])
+def test_bad_quantity_falls_back_to_one(bad):
+    ops = plan_leads([], [lead("order", size="M", quantity=bad)], NOW)
+    assert ops[0][1]["quantity"] == 1
 
 
 def test_repeat_order_after_owner_marked_done_is_a_new_card():
@@ -223,7 +245,7 @@ def test_request_items_shape(monkeypatch):
     monkeypatch.setattr(uploads, "presign_get", boom)
     rows = [
         SimpleNamespace(id=11, kind="order", status="new", created_at=NOW, contact_id=4, product_id=1,
-                        colour_key="blue", size_label="XL", price=Decimal("799"), note=None),
+                        colour_key="blue", size_label="XL", price=Decimal("799"), note=None, quantity=2),
         SimpleNamespace(id=12, kind="service", status="done", created_at=NOW, contact_id=4, product_id=None,
                         colour_key=None, size_label=None, price=None, note="Printing; quantity: 20"),
     ]
@@ -232,9 +254,10 @@ def test_request_items_shape(monkeypatch):
         "id": 11, "kind": "order", "status": "new", "created_at": NOW.isoformat(),
         "contact": {"id": 4, "name": "Ravi", "phone": "+919800000000"},
         "product": {"id": 1, "title": "Adidas Cotton Hoodie", "brand": "Adidas", "price": 799.0, "thumb_url": None},
-        "colour_key": "blue", "colour_name": "Blue", "size_label": "XL", "price": 799.0, "note": None,
+        "colour_key": "blue", "colour_name": "Blue", "size_label": "XL", "price": 799.0, "quantity": 2,
+        "note": None,
     }
-    assert items[1]["product"] is None and items[1]["note"] == "Printing; quantity: 20"
+    assert items[1]["product"] is None and items[1]["quantity"] == 1 and items[1]["note"] == "Printing; quantity: 20"
 
 
 # ---------------------------------------------------------------- caption quote fallback
@@ -295,7 +318,7 @@ def test_dialogue_resolves_an_unknown_caption_from_the_shortlist(caption, pid):
     cat = FixtureCatalogue(inventory(TRUNKS))
     out = say("idi teesukuntanu", DialogueState(language="tenglish", last_results=[1]), cat=cat,
               reply_to_id="wamid.unknown", quoted_text=caption)
-    assert out.handover and out.shown_product_ids == [pid]
+    assert out.shown_product_ids == [pid]
     assert out.leads[0]["kind"] == "order" and out.leads[0]["product_id"] == pid
 
 
@@ -304,7 +327,7 @@ def test_dialogue_caption_matches_this_chats_products_first():
     state = DialogueState(language="tenglish", last_results=[21, 22],
                           refs=[DeliveryRef(m="t1", p=[21, 22])])
     out = say("idi teesukuntanu", state, cat=cat, quoted_text="[Photo] Printed Men Trunk (blue) ₹86")
-    assert out.handover and out.shown_product_ids == [21]
+    assert out.shown_product_ids == [21]
 
 
 # ---------------------------------------------------------------- checker: Tenglish words / ids

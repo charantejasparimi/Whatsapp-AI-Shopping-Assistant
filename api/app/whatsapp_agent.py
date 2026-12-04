@@ -10,6 +10,7 @@ import asyncio
 import json
 import logging
 import secrets
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -458,6 +459,73 @@ def presigned_images(out: DialogueOutput) -> list[dict]:
     return images
 
 
+RETURNING_WINDOW = timedelta(days=7)
+CUSTOMER_REQUESTS = 10
+
+
+def expired_context(context: dict | None, last_at: datetime | None, now: datetime) -> tuple[dict, bool]:
+    """The context to keep when a chat went quiet for longer than TTL, and whether the customer
+    counts as returning. Within 7 days a context with a language keeps its search (language,
+    filters, last results, selection, delivered refs); only the stale open question (pending,
+    expect, onboarding enquiry) is dropped. Older, or no language: a fresh start ({}, False)."""
+    if last_at is None:
+        return {}, False
+    if last_at.tzinfo is None:
+        last_at = last_at.replace(tzinfo=UTC)
+    if now - last_at > RETURNING_WINDOW:
+        return {}, False
+    state = load_state(context if isinstance(context, dict) else None)
+    if state.language is None:
+        return {}, False
+    kept = state.model_copy(update={"pending": None, "expect": None, "pending_enquiry": None})
+    return kept.model_dump(mode="json"), True
+
+
+def request_summary(row, product) -> dict:
+    """One of the customer's own requests as the dialogue sees it (facts only)."""
+    info = COLOUR_INFO.get(row.colour_key) if row.colour_key else None
+    title = product.title_en if product is not None else None
+    created = row.created_at
+    return {
+        "kind": row.kind,
+        "status": row.status,
+        "title": title or row.note,
+        "colour": info[0] if info else None,
+        "size": row.size_label,
+        "quantity": int(getattr(row, "quantity", None) or 1),
+        "price": _money(row.price),
+        "created_at": created.isoformat() if created else None,
+    }
+
+
+async def customer_requests(db, contact_id: int) -> tuple[dict, ...]:
+    """This contact's last 10 requests, newest first. Read-only; any failure (e.g. the table is
+    not migrated yet) gives an empty tuple and never blocks the turn."""
+    try:
+        async with db.begin_nested():
+            rows = (
+                await db.execute(
+                    select(WhatsAppRequest)
+                    .where(WhatsAppRequest.contact_id == contact_id)
+                    .order_by(WhatsAppRequest.created_at.desc(), WhatsAppRequest.id.desc())
+                    .limit(CUSTOMER_REQUESTS)
+                )
+            ).scalars().all()
+            ids = list(dict.fromkeys(r.product_id for r in rows if r.product_id))
+            facts = {}
+            if ids:
+                try:
+                    async with db.begin_nested():
+                        facts = {p.id: p for p in await SqlCatalogue(db).get(ids)}
+                except Exception as exc:  # noqa: BLE001 - titles are optional
+                    logger.warning("WhatsApp request products unavailable: %s", type(exc).__name__)
+                    facts = {}
+            return tuple(request_summary(r, facts.get(r.product_id)) for r in rows)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("WhatsApp customer requests unavailable: %s", type(exc).__name__)
+        return ()
+
+
 @internal.post("/event")
 async def event(body: Event, db: Db):
     if body.bot_echo:
@@ -542,14 +610,16 @@ async def event(body: Event, db: Db):
     if not config.enabled:
         await db.commit()
         return {}
+    returning = False
     if (
         session.last_customer_at
         and now - session.last_customer_at > TTL
         and session.state != "human"
     ):
-        # Expired: start again from a fresh DialogueState (new epoch, no language).
+        # Quiet for longer than TTL: back to idle. A recent chat (7 days) keeps its context and the
+        # dialogue offers "continue or start new"; an older one starts fresh (no language).
         session.state = "idle"
-        session.context = {}
+        session.context, returning = expired_context(session.context, session.last_customer_at, now)
     session.last_customer_at = now
     if session.state == "human":
         # Waiting for the owner: shop facts, a way back to the assistant, and at most a short
@@ -580,6 +650,7 @@ async def event(body: Event, db: Db):
         await db.commit()
         return {"reply": reply, "reply_token": token, "images": []}
     revision = session.revision
+    requests = await customer_requests(db, contact_id)
     inp = DialogueInput(
         text=body.text,
         stage=as_stage(session.state),
@@ -588,6 +659,8 @@ async def event(body: Event, db: Db):
         reply_to_id=body.reply_to_id,
         quoted_text=body.quoted_text,
         is_forwarded=body.is_forwarded,
+        customer_requests=requests,
+        returning=returning,
     )
     # Release locks while the turn runs so owner intervention can cancel.
     await db.commit()
@@ -661,7 +734,21 @@ async def event(body: Event, db: Db):
 
 LEAD_WINDOW = timedelta(hours=24)
 LEAD_KINDS = ("order", "interest", "service")
-LEAD_FIELDS = ("kind", "product_id", "colour_key", "size_label", "price", "note")
+LEAD_FIELDS = ("kind", "product_id", "colour_key", "size_label", "price", "quantity", "note")
+MAX_QUANTITY = 10_000
+
+
+def _quantity(value) -> int:
+    """Pieces asked for: a whole number 1..10000, else 1."""
+    if isinstance(value, bool):
+        return 1
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        return 1
+    if isinstance(value, float) and value != n:
+        return 1
+    return n if 1 <= n <= MAX_QUANTITY else 1
 
 
 def _clean_lead(lead: dict) -> dict | None:
@@ -693,6 +780,7 @@ def _clean_lead(lead: dict) -> dict | None:
         "colour_key": short("colour_key", 30),
         "size_label": short("size_label", 12),
         "price": price,
+        "quantity": _quantity(lead.get("quantity", 1)),
         "note": note,
     }
 
@@ -703,7 +791,7 @@ def plan_leads(existing: list[dict], leads: list[dict], now: datetime) -> list[t
 
     Returns ops: ("insert", fields) or ("update", row_id, fields). Rules:
     - interest: skipped when the same product already has a 'new' interest or order (24h);
-    - order: an order for the same product + size + colour in the last 24h is updated (price) instead of adding one, but only while it is still 'new' — a repeat order after the owner
+    - order: an order for the same product + size + colour in the last 24h is updated (price, quantity) instead of adding one, but only while it is still 'new' — a repeat order after the owner
       marked it done becomes a new card; a new order marks that product's earlier
       'new' interests done;
     - service: the contact's latest 'new' service enquiry (24h) gets the new summary, else a row.
@@ -748,7 +836,7 @@ def plan_leads(existing: list[dict], leads: list[dict], now: datetime) -> list[t
             same = [r for r in rows if r["kind"] == "order" and r.get("product_id") == pid and r.get("status") == "new"
                     and r.get("size_label") == lead["size_label"] and r.get("colour_key") == lead["colour_key"]]
             if same:
-                update(same[-1], {"price": lead["price"], "status": "new", "updated_at": now})
+                update(same[-1], {"price": lead["price"], "quantity": lead["quantity"], "status": "new", "updated_at": now})
             else:
                 insert(lead)
             for r in rows:
@@ -866,6 +954,7 @@ async def request_items(db, rows: list) -> list[dict]:
                 "colour_name": info[0] if info else None,
                 "size_label": r.size_label,
                 "price": _money(r.price),
+                "quantity": int(getattr(r, "quantity", None) or 1),
                 "note": r.note,
             }
         )
@@ -1052,6 +1141,10 @@ class SimulateIn(BaseModel):
     state: dict = Field(default_factory=dict)
     messages: list[SimMessage] = Field(default_factory=list, max_length=10)
     catalogue: Literal["synthetic", "shop"] = "synthetic"
+    # The chat went quiet and kept its context (test the "continue or start new" offer).
+    returning: bool = False
+    # With catalogue "shop": read this contact's saved requests (read-only).
+    contact_id: int | None = Field(default=None, gt=0)
 
 
 def sim_id() -> str:
@@ -1132,12 +1225,15 @@ async def simulate(body: SimulateIn, response: Response):
         reply_to_id=body.reply_to_id,
         quoted_text=sim_quoted_text(messages, body.reply_to_id),
         is_forwarded=body.is_forwarded,
+        returning=body.returning,
     )
     shop = body.catalogue == "shop"
     async with _SIM_SLOTS:
         if shop:
             async with get_sessionmaker()() as db:
                 try:
+                    if body.contact_id is not None:
+                        inp = replace(inp, customer_requests=await customer_requests(db, body.contact_id))
                     out = await dialogue.handle_turn(inp, SqlCatalogue(db), groq_interpret, **planner_kwargs())
                 finally:
                     await db.rollback()  # read-only

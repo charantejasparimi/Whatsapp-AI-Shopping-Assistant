@@ -54,6 +54,10 @@
     {"ctx": "tenglish", "m": "hi anna, jeans unnaya",
      "s": [{"action": "search", "set": {"category": "jeans"}, "new": true}], "d": null},
     {"ctx": "tenglish", "m": "ok thanks anna",
-     "s": [{"action": "thanks"}], "d": "Thank you andi!"}
+     "s": [{"action": "thanks"}], "d": "Thank you andi!"},
+    {"ctx": "tenglish; quoted resolved [33]; last [31 Cotton Shorts, 33 Denim Shorts]", "m": "idhi kuda kavali",
+     "s": [{"action": "order", "ids": [33]}], "d": null},
+    {"ctx": "tenglish; expect order quantity [34]", "m": "rendu",
+     "s": [{"action": "answer_expect", "value": "2"}], "d": null}
   ]
 }

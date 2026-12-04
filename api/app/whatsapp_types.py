@@ -122,10 +122,18 @@ class Pending(BaseModel):
     # photo: we offered "photo kavala?" (options = product ids with a photo);
     # question: we asked size/colour (field) or "more details?" (field None, options = product);
     # more: we asked "Inka chupinchala?" after a browse page.
-    kind: Literal["language", "choice", "reference", "relax", "owner_offer", "service", "photo", "question", "more"]
+    # quantity: we asked "Enni kavali?" before an order summary (product = state.selected);
+    # resume: a returning customer was asked "continue or start new?" (their message is kept in
+    # state.pending_enquiry, the message they replied to in reply_to/quoted).
+    kind: Literal["language", "choice", "reference", "relax", "owner_offer", "service", "photo", "question", "more",
+                  "quantity", "resume"]
     options: list[int] = Field(default_factory=list, max_length=3)  # product ids, kind=reference/photo/question
     field: FilterField | None = None  # kind=relax: the constraint we asked to relax
     asks: int = Field(0, ge=0, le=5)
+    size: str | None = Field(None, max_length=12)  # kind=quantity/owner_offer: the size already chosen
+    quantity: int | None = Field(None, ge=1, le=999)  # kind=owner_offer: a quantity already said
+    reply_to: str | None = Field(None, max_length=150)  # kind=resume: the quoted message id
+    quoted: str | None = Field(None, max_length=300)  # kind=resume: the quoted message text
 
 
 class Expect(BaseModel):

@@ -376,6 +376,7 @@ class WhatsAppRequest(Base):
     __table_args__ = (
         CheckConstraint("kind IN ('order', 'interest', 'service')", name="whatsapp_requests_kind_check"),
         CheckConstraint("status IN ('new', 'done')", name="whatsapp_requests_status_check"),
+        CheckConstraint("quantity BETWEEN 1 AND 10000", name="whatsapp_requests_quantity_check"),
         Index("whatsapp_requests_status_idx", "status", text("created_at DESC")),
     )
 
@@ -386,6 +387,7 @@ class WhatsAppRequest(Base):
     colour_key: Mapped[str | None] = mapped_column(String(30))
     size_label: Mapped[str | None] = mapped_column(String(12))
     price: Mapped[Decimal | None] = mapped_column(Numeric(10, 2))
+    quantity: Mapped[int] = mapped_column(Integer, server_default="1", default=1)  # pieces ordered
     note: Mapped[str | None] = mapped_column(Text)  # short English summary (service details)
     status: Mapped[str] = mapped_column(String(12), server_default="new")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

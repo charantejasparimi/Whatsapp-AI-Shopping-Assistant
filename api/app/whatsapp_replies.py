@@ -15,7 +15,9 @@ No database, network or AI calls. See docs/whatsapp-agent/v2-implementation-plan
 """
 
 import re
+from collections.abc import Sequence
 from decimal import Decimal
+from typing import Any
 
 from app.palette import COLOUR_INFO, UNTAGGED, size_sort
 from app.whatsapp_types import (
@@ -453,6 +455,70 @@ TEMPLATES: dict[str, dict[Language, str]] = {
     },
     "order_colour": {"en": "colour {value}", "te": "రంగు {value}", "tenglish": "colour {value}"},
     "order_size": {"en": "size {value}", "te": "సైజు {value}", "tenglish": "size {value}"},
+    "order_quantity": {"en": "× {value}", "te": "× {value} పీసులు", "tenglish": "× {value}"},
+    "price_each": {"en": "{price} each", "te": "ఒక్కొక్కటి {price}", "tenglish": "okkokati {price}"},
+    "order_ask_quantity": {
+        "en": "Sure! {item} — {price}. How many do you want?",
+        "te": "సరే! {item} — {price}. ఎన్ని కావాలి?",
+        "tenglish": "Sare! {item} — {price}. Enni kavali?",
+    },
+    "anything_else": {
+        "en": "Anything else you need?",
+        "te": "ఇంకా ఏమైనా కావాలా?",
+        "tenglish": "Inka emaina kavala?",
+    },
+    "pick_none": {
+        "en": "None of these has {want}. Available: {have}.",
+        "te": "వీటిలో {want} లేదు. ఉన్నవి: {have}.",
+        "tenglish": "Veetilo {want} ledu andi. Unnavi: {have}.",
+    },
+    # ---- returning customer ------------------------------------------------------------
+    "welcome_back": {
+        "en": "Welcome back! Continue where we left off ({summary}) or start a new search?\n"
+        "1 — Continue\n2 — New",
+        "te": "మళ్లీ స్వాగతం! ముందు చూసినది ({summary}) కొనసాగించాలా, కొత్తగా వెతకాలా?\n"
+        "1 — కొనసాగించు\n2 — కొత్తది",
+        "tenglish": "Welcome back andi! Mundu choosindi ({summary}) continue cheddama, leda kotha search aa?\n"
+        "1 — Continue\n2 — Kotha",
+    },
+    "welcome_back_plain": {
+        "en": "Welcome back! Continue where we left off or start a new search?\n1 — Continue\n2 — New",
+        "te": "మళ్లీ స్వాగతం! ముందు చూసినది కొనసాగించాలా, కొత్తగా వెతకాలా?\n1 — కొనసాగించు\n2 — కొత్తది",
+        "tenglish": "Welcome back andi! Mundu choosindi continue cheddama, leda kotha search aa?\n"
+        "1 — Continue\n2 — Kotha",
+    },
+    "welcome_back_product": {
+        "en": "You're asking about {name}.",
+        "te": "మీరు {name} గురించి అడుగుతున్నారు.",
+        "tenglish": "Meeru {name} gurinchi adugutunnaru.",
+    },
+    "resume_continue": {
+        "en": "Sure, let's continue. What would you like to see or know?",
+        "te": "సరే, కొనసాగిద్దాం. ఏం చూడాలి లేదా తెలుసుకోవాలి?",
+        "tenglish": "Sare, continue cheddam. Em choodali leda telusukovali?",
+    },
+    # ---- order status ------------------------------------------------------------------
+    "order_status_head": {
+        "en": "Your recent orders:",
+        "te": "మీ ఇటీవలి ఆర్డర్లు:",
+        "tenglish": "Mee recent orders:",
+    },
+    "order_status_new": {
+        "en": "waiting for the owner to confirm",
+        "te": "ఓనర్ నిర్ధారణ కోసం వేచి ఉంది",
+        "tenglish": "owner confirm kosam waiting",
+    },
+    "order_status_done": {
+        "en": "confirmed/handled by the owner",
+        "te": "ఓనర్ నిర్ధారించారు",
+        "tenglish": "owner confirm chesaru",
+    },
+    "order_status_none": {
+        "en": "No orders yet from this number. Can I help you find something?",
+        "te": "ఈ నంబర్ నుండి ఇంకా ఆర్డర్లు లేవు. ఏదైనా వెతకడంలో సహాయం చేయమంటారా?",
+        "tenglish": "Ee number nundi inka orders levu. Emaina vetakadam lo help cheyyala?",
+    },
+    "service_request": {"en": "Service request", "te": "సర్వీస్ అభ్యర్థన", "tenglish": "Service request"},
     "service_ask_date": {
         "en": "By what date do you need it?",
         "te": "ఏ తేదీకి కావాలి?",
@@ -1012,3 +1078,43 @@ def render_bargain(p: ProductFacts, lang: Language) -> str:
     """'takkuva cheyandi' / 'any discount on this?': the product's name and listed price, and
     that the owner confirms a discount (the caller sets the owner offer)."""
     return t("bargain", lang, name=_name(p, lang), price=_price_or_owner(p, lang))
+
+
+MAX_STATUS_LINES = 3
+
+
+def render_order_status(requests: Sequence[dict[str, Any]], lang: Language) -> str:
+    """This customer's recent orders/service requests (newest first), facts only: item, colour,
+    size, × quantity, price and status. Interest-only requests are not orders."""
+    rows = [r for r in requests if isinstance(r, dict) and r.get("kind") in ("order", "service")][:MAX_STATUS_LINES]
+    if not rows:
+        return t("order_status_none", lang)
+    lines = [t("order_status_head", lang)]
+    for n, r in enumerate(rows, 1):
+        item = str(r.get("title") or "").strip()[:80]
+        if not item:
+            item = t("service_request", lang) if r.get("kind") == "service" else t("item_noun", lang)
+        parts = [item]
+        colour = r.get("colour")
+        if colour:
+            key = next((k for k, v in COLOUR_INFO.items() if k == colour or v[0] == colour), None)
+            parts.append(t("order_colour", lang, value=colour_name(key, lang) if key else str(colour)))
+        if r.get("size"):
+            parts.append(t("order_size", lang, value=str(r["size"])))
+        text = ", ".join(parts)
+        try:
+            qty = int(r.get("quantity") or 1)
+        except (TypeError, ValueError):
+            qty = 1
+        if qty > 1:
+            text += " " + t("order_quantity", lang, value=qty)
+        amount = r.get("price")
+        if amount not in (None, ""):
+            try:
+                text += f" — {price(Decimal(str(amount)))}"
+            except (ArithmeticError, ValueError):
+                pass
+        status = str(r.get("status") or "")
+        state = t(f"order_status_{status}", lang) if status in ("new", "done") else status
+        lines.append(f"{n}. {text}: {state}" if state else f"{n}. {text}")
+    return "\n".join(lines)

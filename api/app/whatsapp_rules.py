@@ -649,7 +649,9 @@ _BUY_WORDS = {
     "konukuntanu", "book", "booking", "order", "confirm", "confirmed", "buy", "purchase", "final",
     "fix", "pack", "parcel", "తీసుకుంటాను", "తీసుకుంటా", "కొంటాను", "బుక్", "ఆర్డర్", "కన్ఫర్మ్",
 }
-_BUY_THIS = {"idi", "adi", "this", "that", "it", "dheeni", "deeni", "ఇది", "అది", "దీన్ని", "దాన్ని"}
+_BUY_THIS = {"idi", "idhi", "adi", "adhi", "this", "that", "it", "dheeni", "deeni", "ఇది", "అది", "దీన్ని", "దాన్ని"}
+_BUY_ALSO = {"kuda", "kooda", "kudaa", "also", "too", "కూడా"}
+_BUY_ANOTHER = {"inkoti", "inkokati", "inkokkati", "inkokkati", "inkoka", "another", "ఇంకోటి", "ఇంకొకటి", "ఇంకొక్కటి"}
 _BUY_WANT = {"kavali", "kaavali", "kavalandi", "want", "take", "need", "కావాలి", "తీసుకుంటాను"}
 _BUY_FILLER = _BASE_FILLER | {
     "naaku", "naku", "nenu", "i", "ill", "will", "me", "my", "for", "cheyyandi", "cheyandi", "chey",
@@ -671,7 +673,15 @@ def is_purchase_intent(text: str | None) -> bool:
         return True
     has_this = any(t in _BUY_THIS or t in {"idhe", "ade", "ఇదే", "అదే"} for t in toks)
     has_want = any(t in _BUY_WANT for t in toks)
-    return has_this and has_want and _only(toks, lambda t: t in _BUY_WANT, _BUY_FILLER | _BUY_THIS)
+    if has_this and has_want and _only(toks, lambda t: t in _BUY_WANT, _BUY_FILLER | _BUY_THIS):
+        return True
+    # A further item: "idhi kuda kavali", "this also", "inkoti kavali", "ఇది కూడా కావాలి".
+    has_also = any(t in _BUY_ALSO for t in toks)
+    has_another = any(t in _BUY_ANOTHER for t in toks)
+    if (has_this and has_also) or (has_another and has_want):
+        return _only(toks, lambda t: t in _BUY_ALSO | _BUY_ANOTHER | _BUY_WANT,
+                     _BUY_FILLER | _BUY_THIS | _BUY_WANT | _BUY_ALSO | _BUY_ANOTHER)
+    return False
 
 
 # ---------------------------------------------------------------- browse ("what do you have?")
@@ -938,6 +948,8 @@ def order_intent(text: str | None) -> bool:
     "రెయిన్ కోట్ కొంటాను", "ఆర్డర్ చేయాలి", "I'll take the blue hoodie in XL", "place the order",
     "confirm my order", "how do I pay", "kontanu", "order cheyyali". Not a negation ("vaddu",
     "don't") and not an order-status/return question."""
+    if order_status_question(text):
+        return False
     if is_purchase_intent(text):
         return True
     toks = _tokens(text)
@@ -1087,3 +1099,99 @@ _SUNDAY = re.compile(
 
 def sunday_question(text: str | None) -> bool:
     return bool(_SUNDAY.search(text or ""))
+
+
+# ---------------------------------------------------------------- follow-ups (orders, quantity, resume)
+
+_ORDER_WORD = re.compile(r"\b(order|orders|ordr|odar|aarder)\b|ఆర్డర్", re.IGNORECASE)
+_STATUS_WORD = re.compile(
+    r"\b(status|staus|emaindi|emaindhi|emayindi|emaynadi|emaiyindi|enti|entii|ekkada|where|track\w*|update|"
+    r"ayyinda|ayinda|aindha|ayyindha|ayindha|confirm ayy\w*|confirm aind\w*|vachinda|vachindha|reached|"
+    r"delivered|confirmed|placed)\b|ఏమైంది|స్టేటస్|ఎక్కడ|అయ్యిందా|అయిందా|కన్ఫర్మ్ అయ",
+    re.IGNORECASE,
+)
+_MY_ORDERS = re.compile(r"\b(my|naa|na|maa|ma)\s+(order|orders)\b|నా ఆర్డర్|మా ఆర్డర్", re.IGNORECASE)
+
+
+def order_status_question(text: str | None) -> bool:
+    """"order status", "naa order emaindi", "na order enti", "order confirm ayyinda",
+    "ఆర్డర్ స్టేటస్", "నా ఆర్డర్ ఏమైంది", "where is my order", "my orders". Not a new order
+    ("order cheyyandi", "confirm my order")."""
+    raw = text or ""
+    if not _ORDER_WORD.search(raw) or len(_tokens(raw)) > 10:
+        return False
+    low = norm(raw)
+    if re.search(r"\bconfirm (the |my )?order\b", low) and not _STATUS_WORD.search(low.replace("confirm", "")):
+        return False
+    if _STATUS_WORD.search(low):
+        return True
+    toks = _tokens(raw)
+    # "my orders" / "naa orders?" on its own.
+    return bool(_MY_ORDERS.search(low)) and len(toks) <= 3
+
+
+_QTY_UNIT = re.compile(
+    r"(?:\b(?:x|qty|quantity)\s*(\d{1,3})\b)|(?:\b(\d{1,3})\s*(?:x|pcs?|pieces?|nos|numbers|items|"
+    r"sets?|jatalu|jathalu)\b)|(?:(\d{1,3})\s*(?:పీసులు|పీస్|జతలు))",
+    re.IGNORECASE,
+)
+_QTY_WORDS = {
+    "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
+    "okati": 1, "okkati": 1, "okkate": 1, "rendu": 2, "moodu": 3, "mudu": 3, "naalugu": 4, "nalugu": 4,
+    "aidu": 5, "ayidu": 5, "aaru": 6, "edu": 7, "enimidi": 8, "tommidi": 9, "padi": 10,
+    "ఒకటి": 1, "ఒక్కటి": 1, "రెండు": 2, "మూడు": 3, "నాలుగు": 4, "ఐదు": 5, "ఆరు": 6, "ఏడు": 7,
+    "ఎనిమిది": 8, "తొమ్మిది": 9, "పది": 10,
+}
+_QTY_FILLER = _BASE_FILLER | {"pieces", "piece", "pcs", "pc", "only", "matrame", "chalu", "kavali", "kaavali",
+                              "kavalandi", "want", "need", "nos", "of", "them", "it", "this", "idi", "idhi",
+                              "ivvandi", "ivvu", "pampandi", "set", "sets", "jatalu", "items", "item", "qty",
+                              "quantity", "కావాలి", "పీసులు", "పీస్", "మాత్రమే", "చాలు", "జతలు", "x"}
+
+
+def quantity_in(text: str | None, answer: bool = False) -> int | None:
+    """How many pieces the message asks for: "x2", "2 pieces", "rendu", "రెండు", "three",
+    "2 kavali". With `answer` (we just asked "Enni kavali?") a bare number also counts ("2", "10");
+    otherwise a bare digit is not a quantity ("white 32 kavali": 32 is a size)."""
+    raw = norm((text or "").replace("×", " x "))
+    m = _QTY_UNIT.search(raw)
+    if m:
+        n = int(next(g for g in m.groups() if g))
+        return n if 1 <= n <= 999 else None
+    m = re.search(r"\b(\d{1,2}) (kavali|kaavali|kavalandi|want|need|కావాలి)\b", raw)
+    if m and 1 <= int(m.group(1)) < 22:  # 22+ reads as a waist size ("32 kavali")
+        return int(m.group(1))
+    toks = raw.split()
+    words = [_QTY_WORDS[t] for t in toks if t in _QTY_WORDS]
+    if len(set(words)) == 1:
+        return words[0]
+    if answer:
+        nums = [int(t) for t in toks if t.isdigit() and len(t) <= 3]
+        if len(nums) == 1 and 1 <= nums[0] <= 999 and all(t.isdigit() or t in _QTY_FILLER for t in toks):
+            return nums[0]
+    return None
+
+
+_RESUME_CONTINUE = {"1", "continue", "contiue", "contnue", "continu", "cont", "same", "old", "previous", "paatadi",
+                    "patadi", "mundu", "kontinue", "కొనసాగించు", "కొనసాగించండి", "పాతది", "అదే"}
+_RESUME_NEW = {"2", "new", "neww", "kotha", "kottha", "kothadi", "fresh", "restart", "again", "కొత్త", "కొత్తది",
+               "different", "vere", "వేరే"}
+_RESUME_FILLER = _BASE_FILLER | {"cheyyi", "cheyyandi", "cheyandi", "chey", "cheddam", "search", "start", "one",
+                                 "lets", "let", "us", "do", "a", "the", "please", "ok", "okay", "where", "we",
+                                 "left", "off", "it", "from", "chudandi", "choodandi", "చేయండి", "చెయ్యి"}
+
+
+def resume_choice(text: str | None) -> str | None:
+    """Answer to "1 — Continue, 2 — New": "continue" | "new" | None (something else)."""
+    toks = _tokens(text)
+    if not toks:
+        return None
+    if _only(toks, lambda t: t in _RESUME_NEW, _RESUME_FILLER | _RESUME_CONTINUE - {"1"}) and \
+            any(t in _RESUME_NEW for t in toks):
+        return "new"
+    if _only(toks, lambda t: t in _RESUME_CONTINUE, _RESUME_FILLER):
+        return "continue"
+    if is_affirmative(text):
+        return "continue"
+    if is_negative(text):
+        return "new"
+    return None

@@ -43,6 +43,7 @@ from app.whatsapp_replies import (
     render_clarify,
     render_details,
     render_no_match,
+    render_order_status,
     render_policy,
     render_results,
     render_service,
@@ -72,11 +73,14 @@ from app.whatsapp_rules import (
     norm,
     number_answer,
     order_intent,
+    order_status_question,
     parse_language,
     parse_position,
     photo_yes,
+    quantity_in,
     resolve_quote,
     restock_request,
+    resume_choice,
     rule_action,
     size_in,
     split_language,
@@ -226,6 +230,7 @@ def _lead(
     colour: str | None = None,
     size: str | None = None,
     note: str | None = None,
+    quantity: int = 1,
 ) -> dict[str, Any]:
     return {
         "kind": kind,
@@ -233,6 +238,7 @@ def _lead(
         "colour_key": colour if colour and colour != "untagged" and colour in COLOUR_INFO else None,
         "size_label": (normalize_size(size) or None) if size else None,
         "price": p.price if p is not None else None,
+        "quantity": max(1, min(int(quantity or 1), 999)),
         "note": note[:500] if note else None,
     }
 
@@ -451,7 +457,11 @@ async def handle_turn(
 
 
 async def _handle_turn(inp: DialogueInput, catalogue: Catalogue, interpret: Interpreter) -> DialogueOutput:
+    if inp.stage != "human" and order_status_question(inp.text):
+        return _order_status(inp)
     if inp.stage == "idle":
+        if inp.returning and inp.state.language:
+            return await _welcome_back(inp, catalogue)
         return _idle(inp)
     if inp.stage == "language":
         return await _language(inp, catalogue, interpret)
@@ -499,6 +509,236 @@ def _idle(inp: DialogueInput) -> DialogueOutput:
     _keep_enquiry(state, text)
     state.pending = Pending(kind="language")
     return _out(_welcome(), "language", state, "greeting", "rule")
+
+
+# --------------------------------------------------------------------------- 1b. follow-ups
+# Order status (any stage), a returning customer ("continue or start new?"), the quantity asked
+# before an order summary, and "white 32 kavali" against the results on screen.
+
+
+def _order_status(inp: DialogueInput) -> DialogueOutput:
+    """"naa order emaindi" / "where is my order": the customer's own requests, from the adapter's
+    facts only (never invented). The stage's own question follows so onboarding still works."""
+    rows = [r for r in inp.customer_requests if isinstance(r, dict) and r.get("kind") in ("order", "service")]
+    if inp.stage == "idle" and not (inp.returning and inp.state.language):
+        lang = _default_language(inp.text)
+        state = DialogueState(pending=Pending(kind="language"))
+        return _out(f"{render_order_status(rows, lang)}\n{_welcome()}", "language", state, "policy", "rule")
+    state = inp.state.model_copy(deep=True)
+    lang = _lang(state, inp.text)
+    reply = render_order_status(rows, lang)
+    if inp.stage == "language":
+        return _out(f"{reply}\n{t('language_again', 'en')}", "language", state, "policy", "rule")
+    if inp.stage == "choice":
+        return _out(f"{reply}\n{t('choice_again', lang)}", "choice", state, "policy", "rule")
+    state.pending, state.expect = None, None
+    if inp.stage == "idle":
+        state.pending_enquiry = None
+    if rows:
+        reply += "\n" + t("anything_else", lang)
+    return _out(reply, "assistant", state, "policy", "rule")
+
+
+async def _resume_summary(state: DialogueState, catalogue: Catalogue, lang: Language) -> str | None:
+    """Where we left off: the selected product's name, else the search ("shorts under ₹400")."""
+    from app.whatsapp_replies import _filter_summary
+
+    if state.selected is not None:
+        p = (await _facts(catalogue, [state.selected])).get(state.selected)
+        if p is not None and not p.archived:
+            return _pname(p, lang)
+    if not state.filters.is_empty():
+        return _filter_summary(state.filters, lang)
+    if state.last_results:
+        p = (await _facts(catalogue, [state.last_results[0]])).get(state.last_results[0])
+        if p is not None and not p.archived:
+            return _pname(p, lang)
+    return None
+
+
+async def _welcome_back(inp: DialogueInput, catalogue: Catalogue) -> DialogueOutput:
+    """A returning customer (quiet 10+ min, context kept): never re-ask the language. Ask
+    "continue or start new?" in their language, keeping their message (and any quote) for the
+    answer. A quoted/named product is mentioned, but the choice is still asked."""
+    state = inp.state.model_copy(deep=True)
+    lang: Language = state.language or _default_language(inp.text)
+    text = inp.text or ""
+    state.pending_enquiry, state.expect, state.pending = None, None, None
+    if is_owner_request(text) or _asks_for_number(text):
+        return _handover(state, lang)
+    phone = _phone_answer(text, lang)
+    if phone:
+        return _out(phone, "assistant", state, "policy", "rule")
+    about: ProductFacts | None = None
+    quote_kind, quote_ids = await _resolve_quote(inp, state, catalogue)
+    if quote_kind == "single":
+        about = (await _facts(catalogue, quote_ids[:1])).get(quote_ids[0])
+    else:
+        named = await _named_products(text, state, catalogue)
+        about = named[0] if len(named) == 1 else None
+    if about is not None and about.archived:
+        about = None
+    summary = await _resume_summary(state, catalogue, lang)
+    reply = t("welcome_back", lang, summary=summary) if summary else t("welcome_back_plain", lang)
+    if about is not None:
+        reply = f"{t('welcome_back_product', lang, name=_pname(about, lang))}\n{reply}"
+    _keep_enquiry(state, text)
+    state.pending = Pending(kind="resume", reply_to=(inp.reply_to_id or None),
+                            quoted=(inp.quoted_text or "")[:300] or None)
+    return _out(reply, "assistant", state, "greeting", "rule",
+                shown_product_ids=[about.id] if about is not None else [])
+
+
+async def _resume_answer(
+    inp: DialogueInput, state: DialogueState, catalogue: Catalogue, interpret: Interpreter
+) -> DialogueOutput | None:
+    """The answer to "1 — Continue, 2 — New". Anything else: the old context continues and this
+    message is answered normally (None, with the question dropped)."""
+    pending = state.pending
+    assert pending is not None
+    lang = _lang(state, inp.text)
+    enquiry = (state.pending_enquiry or "").strip()
+    state.pending, state.pending_enquiry, state.expect = None, None, None
+    choice = resume_choice(inp.text)
+    if choice == "new":
+        fresh = DialogueState(language=state.language, refs=list(state.refs))
+        if enquiry and not (pending.reply_to or pending.quoted) and _categories_in(enquiry):
+            # "naku shorts kavali" + "kotha": search that on a clean slate.
+            follow = DialogueInput(text=enquiry[:500], stage="assistant", state=fresh, history=inp.history)
+            return await _assistant(follow, fresh, catalogue, interpret)
+        return _out(t("open_question", lang), "assistant", fresh, "assistant_choice", "rule")
+    if choice == "continue":
+        if enquiry:
+            follow = DialogueInput(text=enquiry[:500], stage="assistant", state=state, history=inp.history,
+                                   reply_to_id=pending.reply_to, quoted_text=pending.quoted)
+            return await _assistant(follow, state, catalogue, interpret)
+        shown: list[int] = []
+        if pending.reply_to or pending.quoted:
+            probe = DialogueInput(text="", stage="assistant", state=state, reply_to_id=pending.reply_to,
+                                  quoted_text=pending.quoted)
+            kind, ids = await _resolve_quote(probe, state, catalogue)
+            if kind == "single":
+                state.selected, shown = ids[0], ids[:1]
+        return _out(t("resume_continue", lang), "assistant", state, "assistant_choice", "rule",
+                    shown_product_ids=shown)
+    return None
+
+
+async def _quantity_answer(
+    text: str, state: DialogueState, catalogue: Catalogue, lang: Language
+) -> DialogueOutput | None:
+    """The answer to "Enni kavali?": a count ("2", "rendu", "2 pieces", "x2"), "haa" = one."""
+    pending = state.pending
+    if pending is None or pending.kind != "quantity" or state.selected is None:
+        return None
+    if is_negative(text):
+        new = state.model_copy(deep=True)
+        new.pending = None
+        return _out(t("ack", lang), "assistant", new, "thanks", "rule")
+    qty = quantity_in(text, answer=True)
+    if qty is None and (is_affirmative(text) or is_acknowledgement(text)):
+        qty = 1
+    if qty is None:
+        return None
+    colour = state.selected_colour
+    return await _purchase_finish(state, catalogue, lang, state.selected, size=pending.size, colour=colour,
+                                  quantity=qty)
+
+
+_PICK_WANT = frozenset({"kavali", "kaavali", "kavalandi", "want", "need", "కావాలి"})
+_PICK_FILLER = frozenset({"kavali", "kaavali", "kavalandi", "want", "need", "i", "naku", "naaku", "lo", "in", "size",
+                          "saiju", "one", "andi", "please", "pls", "idi", "the", "a", "ok", "okay", "colour", "color",
+                          "కావాలి", "సైజు", "నాకు", "లో", "రంగు"})
+
+
+def _colour_size_said(text: str) -> tuple[str, str] | None:
+    """"White 32 kavali" / "black M kavali": a colour, a size and a want-word, nothing else
+    (a bare "blue XL" stays a search refinement)."""
+    toks = norm(text).split()
+    if not toks or len(toks) > 6 or not any(w in _PICK_WANT for w in toks):
+        return None
+    colour = colour_in(text)
+    if not colour or colour == "untagged":
+        return None
+    size = size_in(text)
+    if size is None:
+        nums = [w for w in toks if w.isdigit() and 22 <= int(w) <= 48]
+        size = nums[0] if len(nums) == 1 else None
+    if size is None:
+        return None
+    info = COLOUR_INFO.get(colour) or ("", "")
+    colour_words = set(norm(f"{colour} {info[0]} {info[1]}").split())
+    for w in toks:
+        if w in _PICK_FILLER or w in colour_words or w == size.lower() or size_in(w) or colour_in(w):
+            continue
+        return None
+    return colour, size
+
+
+async def _colour_size_pick(
+    text: str, state: DialogueState, catalogue: Catalogue, lang: Language
+) -> DialogueOutput | None:
+    """After a result list, "White 32 kavali": exactly one shown product has that colour+size in
+    stock -> select it and continue the order; several -> ask which; none -> say plainly which
+    colours/sizes these do have."""
+    said = _colour_size_said(text)
+    if said is None:
+        return None
+    ids = list(state.last_results) or ([state.selected] if state.selected is not None else [])
+    if not ids:
+        return None
+    colour, size = said
+    products = [p for p in await _options(catalogue, ids) if not p.archived]
+    if not products:
+        return None
+    fits = [p for p in products if p.available(size, colour)]
+    if len(fits) == 1:
+        return await _purchase_start(state, catalogue, lang, "single", [fits[0].id], size=size, colour=colour,
+                                     quantity=quantity_in(text))
+    if len(fits) > 1:
+        return await _clarify_reference([p.id for p in fits][:3], state, catalogue, lang, "rule")
+    from app.whatsapp_replies import _sizes as fmt_sizes
+
+    have: list[str] = []
+    for p in products[:3]:
+        stock = [f"{colour_name(v.colour_key, lang)} ({fmt_sizes([s for s, _ in v.sizes])})"
+                 for v in p.available() if v.colour_key != "untagged"]
+        if not stock:
+            sizes = sorted({s for v in p.available() for s, _ in v.sizes})
+            stock = [fmt_sizes(sizes)] if sizes else []
+        if stock:
+            have.append(f"{_pname(p, lang)}: {', '.join(stock)}")
+    want = f"{colour_name(colour, lang)}, {t('order_size', lang, value=normalize_size(size) or size)}"
+    new = state.model_copy(deep=True)
+    new.pending = None
+    if not have:
+        return _out(t("no_longer_available", lang, name=_joined([_pname(p, lang) for p in products])),
+                    "assistant", new, "details", "rule", shown_product_ids=[p.id for p in products])
+    return _out(t("pick_none", lang, want=want, have="; ".join(have)), "assistant", new, "details", "rule",
+                shown_product_ids=[p.id for p in products[:3]])
+
+
+async def _followups(
+    inp: DialogueInput, state: DialogueState, catalogue: Catalogue, interpret: Interpreter
+) -> DialogueOutput | None:
+    """Deterministic follow-ups shared by the v2 and v3 assistant turns."""
+    text = inp.text or ""
+    pending = state.pending
+    if pending is not None and pending.kind == "resume":
+        out = await _resume_answer(inp, state, catalogue, interpret)
+        if out is not None:
+            return out
+        pending = None
+    lang = _lang(state, text)
+    if pending is not None and pending.kind == "quantity":
+        out = await _quantity_answer(text, state, catalogue, lang)
+        if out is not None:
+            return out
+    if (inp.reply_to_id or inp.quoted_text) or _service_open(state):
+        return None
+    if pending is not None and pending.kind in ("owner_offer", "quantity", "service"):
+        return None
+    return await _colour_size_pick(text, state, catalogue, lang)
 
 
 # --------------------------------------------------------------------------- 2. language
@@ -707,9 +947,10 @@ async def _assistant(
     does, the old `pending` is dropped unless this turn sets a new one."""
     carried = state.pending
     planner = _PLANNER.get()
-    if planner is not None:
+    out = await _followups(inp, state, catalogue, interpret)
+    if out is None and planner is not None:
         out = await _assistant_v3(inp, state, catalogue, interpret, planner)
-    else:
+    elif out is None:
         out = await _assistant_turn(inp, state, catalogue, interpret)
     if carried is not None and out.state.pending is carried:
         out.state.pending = None  # a branch that set nothing new keeps no stale question
@@ -1113,6 +1354,10 @@ async def _pending_answer(
     if pending is None:
         return None
     yes = is_affirmative(text) or is_acknowledgement(text)
+    if pending.kind == "quantity":
+        return await _quantity_answer(text, state, catalogue, lang)
+    if pending.kind == "resume":
+        return None
     if pending.kind == "owner_offer" and pending.field in ("size", "colour") and state.selected is not None:
         # We asked "which size/colour?" before passing an order to the owner.
         if is_negative(text):
@@ -1122,6 +1367,12 @@ async def _pending_answer(
         # Read both: "teal M" while we asked only the size still names a colour, and an order
         # must never go out in a different colour than the customer said.
         size, colour = size_in(text), colour_in(text)
+        if size is None and pending.field == "size":
+            # A bare waist size ("32") answering "which size?" is the size, never a quantity.
+            n = number_answer(text)
+            p_sizes = (await _facts(catalogue, [state.selected])).get(state.selected)
+            if n is not None and p_sizes is not None and str(n) in {s for v in p_sizes.available() for s, _ in v.sizes}:
+                size = str(n)
         if yes and not (size or colour) and pending.asks == 0:
             # "haa" is not a size: ask once more, more simply.
             p = (await _facts(catalogue, [state.selected])).get(state.selected)
@@ -1138,7 +1389,11 @@ async def _pending_answer(
                     reply = t("ask_colour_simple", lang, options=_joined(list(dict.fromkeys(opts))))
                 return _out(reply, "assistant", new, "select", "rule", shown_product_ids=[p.id])
         if is_owner_request(text) or yes or size or colour or len(norm(text).split()) <= 3:
-            return await _purchase_finish(state, catalogue, lang, state.selected, size=size, colour=colour)
+            qty = quantity_in(text) or pending.quantity
+            if pending.field == "colour" and size is None:
+                size = pending.size
+            return await _purchase_finish(state, catalogue, lang, state.selected, size=size, colour=colour,
+                                          quantity=qty)
         return None
     if pending.kind == "photo" and pending.options:
         if is_negative(text):
@@ -1509,6 +1764,7 @@ async def _order(
     missing size/colour). None when no product is in view: the model decides."""
     size = size_in(text)
     colour = colour_in(text)
+    qty = quantity_in(text)
     if colour == "untagged":
         colour = None
     named = await _named_products(text, state, catalogue)
@@ -1516,7 +1772,8 @@ async def _order(
         fits = [p for p in named if p.available(size, colour)]
         named = fits or named
     if len(named) == 1:
-        return await _purchase_start(state, catalogue, lang, "single", [named[0].id], size=size, colour=colour)
+        return await _purchase_start(state, catalogue, lang, "single", [named[0].id], size=size, colour=colour,
+                                     quantity=qty)
     if len(named) > 1:
         return await _clarify_reference([p.id for p in named][:3], state, catalogue, lang, "rule")
     if _categories_in(text):
@@ -1524,8 +1781,10 @@ async def _order(
     if quote_kind == "none" and state.selected is None and len(state.last_results) > 1 and (size or colour):
         fits = [p.id for p in await _options(catalogue, list(state.last_results)) if p.available(size, colour)]
         if len(fits) == 1:
-            return await _purchase_start(state, catalogue, lang, "single", fits, size=size, colour=colour)
-    return await _purchase_start(state, catalogue, lang, quote_kind, quote_ids, size=size, colour=colour)
+            return await _purchase_start(state, catalogue, lang, "single", fits, size=size, colour=colour,
+                                         quantity=qty)
+    return await _purchase_start(state, catalogue, lang, quote_kind, quote_ids, size=size, colour=colour,
+                                 quantity=qty)
 
 
 _SERVICE_KIND_WORDS = {
@@ -1592,9 +1851,11 @@ async def _purchase_start(
     quote_ids: list[int],
     size: str | None = None,
     colour: str | None = None,
+    quantity: int | None = None,
 ) -> DialogueOutput | None:
-    """'teesukuntanu' / 'idi kavali' / 'I'll take it' about one product: summary + handover,
-    after asking (once) for a missing size or colour. None when no product is in view."""
+    """'teesukuntanu' / 'idi kavali' / 'I'll take it' about one product: after asking for a
+    missing size or colour (and the quantity), the order summary; the assistant stays on.
+    None when no product is in view."""
     target = None
     if quote_kind == "single":
         target = quote_ids[0]
@@ -1620,7 +1881,8 @@ async def _purchase_start(
     said_size = normalize_size(size) if size else None
     if colour and not p.available(None, colour):
         # "teal M teesukuntanu" but there is no teal: say so plainly and ask the colour once.
-        state.selected, state.pending = p.id, Pending(kind="owner_offer", field="colour")
+        state.selected, state.pending = p.id, Pending(kind="owner_offer", field="colour", quantity=quantity,
+                                                      size=normalize_size(size) if size else None)
         reply = render_details(p, "availability", lang, colour=colour)
         options = ", ".join(dict.fromkeys(colour_name(v.colour_key, lang) for v in p.available()
                                           if v.colour_key != "untagged"))
@@ -1628,7 +1890,7 @@ async def _purchase_start(
             reply += " " + t("order_ask_colour", lang, name=_pname(p, lang), options=options)
         return _out(reply, "assistant", state, "select", "rule", shown_product_ids=[p.id], leads=[_interest(p)])
     if said_size and not p.available(said_size, colour):
-        state.selected, state.pending = p.id, Pending(kind="owner_offer", field="size")
+        state.selected, state.pending = p.id, Pending(kind="owner_offer", field="size", quantity=quantity)
         if colour:
             state.selected_colour = colour
         sizes_left = fmt_sizes([s for v in p.available(None, colour) for s, _ in v.sizes])
@@ -1643,18 +1905,21 @@ async def _purchase_start(
     sizes = sorted({s for v in p.available(None, colour) for s, _ in v.sizes})
     colours = [v.colour_key for v in p.available(size, None)]
     if size is None and len(sizes) > 1:
-        state.selected, state.pending = p.id, Pending(kind="owner_offer", field="size")
+        state.selected, state.pending = p.id, Pending(kind="owner_offer", field="size", quantity=quantity)
+        if colour:
+            state.selected_colour = colour
         reply = t("order_ask_size", lang, name=_pname(p, lang), options=fmt_sizes(sizes))
         return _out(reply, "assistant", state, "select", "rule", shown_product_ids=[p.id],
                     leads=[_interest(p, colour)])
     named = [c for c in colours if c != "untagged"]
     if colour is None and len(set(named)) > 1:
-        state.selected, state.pending = p.id, Pending(kind="owner_offer", field="colour")
+        state.selected, state.pending = p.id, Pending(kind="owner_offer", field="colour", quantity=quantity,
+                                                      size=size)
         options = ", ".join(colour_name(c, lang) for c in dict.fromkeys(named))
         reply = t("order_ask_colour", lang, name=_pname(p, lang), options=options)
         return _out(reply, "assistant", state, "select", "rule", shown_product_ids=[p.id],
                     leads=[_interest(p, None, size)])
-    return await _purchase_finish(state, catalogue, lang, p.id, size=size, colour=colour)
+    return await _purchase_finish(state, catalogue, lang, p.id, size=size, colour=colour, quantity=quantity)
 
 
 def _pname(p: ProductFacts, lang: Language) -> str:
@@ -1686,7 +1951,10 @@ async def _purchase_finish(
     target: int,
     size: str | None = None,
     colour: str | None = None,
+    quantity: int | None = None,
 ) -> DialogueOutput:
+    """The order summary (with "× quantity", asked first when not said) and an order lead. The
+    chat stays with the assistant ("Inka emaina kavala?"): only an explicit owner request hands over."""
     new = state.model_copy(deep=True)
     found = await catalogue.get([target])
     if not found or found[0].archived or not found[0].available():
@@ -1712,7 +1980,7 @@ async def _purchase_finish(
         haves = list(dict.fromkeys(haves))
         if haves:
             new.selected = p.id
-            new.pending = Pending(kind="owner_offer", field=field)  # type: ignore[arg-type]
+            new.pending = Pending(kind="owner_offer", field=field, quantity=quantity)  # type: ignore[arg-type]
             reply = t("order_variant_missing", lang, name=_pname(p, lang), want=want, have=_joined(haves))
             return _out(reply, "assistant", new, "details", "rule", shown_product_ids=[p.id])
     known_size, known_colour = _order_choice(p, new)
@@ -1728,9 +1996,28 @@ async def _purchase_finish(
     if colour:
         new.selected_colour = colour
     new.pending = None
-    reply = t("order_summary", lang, item=", ".join(parts), price=amount)
-    return _out(reply, "human", new, "owner_choice", "rule", handover=True, shown_product_ids=[p.id],
-                leads=[_lead("order", p, colour=colour, size=size)])
+    sizes_left = sorted({s for v in p.available(None, colour) for s, _ in v.sizes}, key=size_sort)
+    if size is None and len(sizes_left) > 1:
+        # Never summarise (or ask the quantity of) an order whose size is still open.
+        from app.whatsapp_replies import _sizes as fmt_sizes
+
+        new.pending = Pending(kind="owner_offer", field="size", quantity=quantity)
+        reply = t("order_ask_size", lang, name=_pname(p, lang), options=fmt_sizes(sizes_left))
+        return _out(reply, "assistant", new, "select", "rule", shown_product_ids=[p.id],
+                    leads=[_interest(p, colour)])
+    if quantity is None:
+        new.pending = Pending(kind="quantity", size=normalize_size(size) if size else None)
+        reply = t("order_ask_quantity", lang, item=", ".join(parts), price=amount)
+        # The order reaches the owner now (quantity 1); the answer updates its quantity.
+        return _out(reply, "assistant", new, "select", "rule", shown_product_ids=[p.id],
+                    leads=[_lead("order", p, colour=colour, size=size)])
+    quantity = max(1, min(int(quantity), 999))
+    item = ", ".join(parts) + " " + t("order_quantity", lang, value=quantity)
+    if quantity > 1 and p.price is not None:
+        amount = t("price_each", lang, price=amount)
+    reply = t("order_summary", lang, item=item, price=amount) + "\n" + t("anything_else", lang)
+    return _out(reply, "assistant", new, "select", "rule", shown_product_ids=[p.id],
+                leads=[_lead("order", p, colour=colour, size=size, quantity=quantity)])
 
 
 _CHEAPER = re.compile(
@@ -2523,9 +2810,11 @@ def _expect_from_pending(state: DialogueState) -> Expect | None:
         return Expect(kind="photo", product_ids=list(p.options)[:3])
     if p.kind == "more":
         return Expect(kind="more", field="browse")
-    if p.kind == "owner_offer" and p.field in ("size", "colour"):
+    if p.kind in ("owner_offer", "quantity") and (p.field in ("size", "colour") or p.kind == "quantity"):
         ids = [state.selected] if state.selected is not None else []
-        return Expect(kind="order", product_ids=ids, field=p.field)
+        return Expect(kind="order", product_ids=ids, field="quantity" if p.kind == "quantity" else p.field)
+    if p.kind == "resume":
+        return Expect(kind="more", field="resume")
     if p.kind == "owner_offer":
         return Expect(kind="owner")
     if p.kind == "service":
@@ -2550,10 +2839,14 @@ def _pending_from_expect(e: Expect | None, state: DialogueState) -> Pending | No
     if e.kind == "more" and (e.field or "").startswith("relax:"):
         field = e.field.split(":", 1)[1]
         return Pending(kind="relax", field=field) if field in FILTER_FIELDS else None  # type: ignore[arg-type]
+    if e.kind == "more" and e.field == "resume":
+        return Pending(kind="resume")
     if e.kind == "more":
         return Pending(kind="more")
     if e.kind == "order" and e.field in ("size", "colour"):
         return Pending(kind="owner_offer", field=e.field)  # type: ignore[arg-type]
+    if e.kind == "order" and e.field == "quantity":
+        return Pending(kind="quantity")
     if e.kind == "owner":
         return Pending(kind="owner_offer")
     if e.kind == "service_field" and state.service is not None:
@@ -2871,10 +3164,12 @@ async def _run_step(
             ids = fits if len(fits) == 1 else ids
         if len(ids) > 1:
             return [await _clarify_reference(ids[:3], state, catalogue, lang, rb)]
+        qty = quantity_in(inp.text or "")
         if ids:
-            out = await _purchase_start(state, catalogue, lang, "single", ids, size=size, colour=colour)
+            out = await _purchase_start(state, catalogue, lang, "single", ids, size=size, colour=colour, quantity=qty)
         else:
-            out = await _purchase_start(state, catalogue, lang, quote_kind, quote_ids, size=size, colour=colour)
+            out = await _purchase_start(state, catalogue, lang, quote_kind, quote_ids, size=size, colour=colour,
+                                        quantity=qty)
         if out is None:
             return [_out(render_clarify("missing_item", [], lang), "assistant", unchanged, "clarify", rb)]
         return [out]
@@ -3029,7 +3324,11 @@ async def _assistant_v3(
     )
 
     draft = (plan.draft_reply or "").strip()
-    if draft and not handover:
+    # Order summaries and the size/colour/quantity questions before them are always the templates
+    # (exact item, × quantity, price): never a draft.
+    ordering = any(s.action == "order" for s in steps) or any(l.get("kind") == "order" for l in leads) or (
+        final.state.pending is not None and final.state.pending.kind in ("quantity", "owner_offer"))
+    if draft and not handover and not ordering:
         # A draft may only talk about products the database actually returned this turn. For
         # searches that is the result list (which already applies "for men", budget, size...), not
         # whatever ids the model put on the step; named-product steps keep their ids.

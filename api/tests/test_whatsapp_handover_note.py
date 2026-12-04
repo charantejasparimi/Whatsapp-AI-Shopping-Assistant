@@ -4,6 +4,7 @@ Fake database session, faked dialogue: no WhatsApp, no Groq, no Postgres."""
 import asyncio
 import time
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
@@ -14,11 +15,13 @@ from app.models import WhatsAppAgentSettings, WhatsAppConversation, WhatsAppTest
 from app.whatsapp_agent import (
     Event,
     bot_handover_open,
+    customer_requests,
+    expired_context,
     handover_context,
     human_turn,
     waiting_note_due,
 )
-from app.whatsapp_types import DialogueOutput, DialogueState, load_state
+from app.whatsapp_types import DialogueOutput, DialogueState, Expect, Filters, Pending, load_state
 
 PHONE = "+12025550190"
 JID = "12025550190@s.whatsapp.net"
@@ -387,3 +390,202 @@ def test_live_human_stage_respects_disabled_agent(fake_turn, configured):
     assert send(FakeDb(enabled=False, **human), "address?") == {}
     assert send(FakeDb(enabled=False, **human), "menu") == {}
     assert send(FakeDb(contact_enabled=False, **human), "menu") == {}
+
+
+# --- returning customers, the customer's own requests, orders without handover ----------------
+
+NOW = datetime(2026, 12, 4, 12, 0, tzinfo=UTC)
+
+
+def kept_state():
+    return DialogueState(
+        language="tenglish",
+        filters=Filters(category="shirt", size="M"),
+        last_results=[2, 3],
+        selected=2,
+        pending=Pending(kind="more"),
+        expect=Expect(kind="size", product_ids=[2]),
+    )
+
+
+def test_expired_context_keeps_a_recent_search_and_drops_the_open_question():
+    ctx, returning = expired_context(kept_state().model_dump(mode="json"), NOW - timedelta(hours=3), NOW)
+    assert returning is True
+    state = load_state(ctx)
+    assert state.language == "tenglish" and state.filters.category == "shirt" and state.filters.size == "M"
+    assert state.last_results == [2, 3] and state.selected == 2
+    assert state.pending is None and state.expect is None
+
+
+def test_expired_context_older_than_a_week_or_without_language_starts_fresh():
+    raw = kept_state().model_dump(mode="json")
+    assert expired_context(raw, NOW - timedelta(days=8), NOW) == ({}, False)
+    assert expired_context(DialogueState().model_dump(mode="json"), NOW - timedelta(hours=1), NOW) == ({}, False)
+    assert expired_context({}, NOW - timedelta(hours=1), NOW) == ({}, False)
+    assert expired_context(raw, None, NOW) == ({}, False)
+    naive = (NOW - timedelta(days=2)).replace(tzinfo=None)
+    assert expired_context(raw, naive, NOW)[1] is True
+
+
+def test_live_returning_customer_keeps_context_and_is_flagged(fake_turn, configured):
+    db = FakeDb(state="assistant", context=kept_state().model_dump(mode="json"))
+    db.session.last_customer_at = datetime.now(UTC) - timedelta(hours=2)
+    send(db, "hi")
+    inp = fake_turn[-1]
+    assert inp.stage == "idle" and inp.returning is True
+    assert inp.state.language == "tenglish" and inp.state.last_results == [2, 3] and inp.state.selected == 2
+    assert inp.state.pending is None and inp.state.expect is None
+
+
+def test_live_customer_back_after_a_week_starts_fresh(fake_turn, configured):
+    db = FakeDb(state="assistant", context=kept_state().model_dump(mode="json"))
+    db.session.last_customer_at = datetime.now(UTC) - timedelta(days=8)
+    send(db, "hi")
+    inp = fake_turn[-1]
+    assert inp.stage == "idle" and inp.returning is False
+    assert inp.state.language is None and inp.state.last_results == []
+
+
+def test_live_active_chat_is_not_returning(fake_turn, configured):
+    db = FakeDb(state="assistant", context=kept_state().model_dump(mode="json"))
+    db.session.last_customer_at = datetime.now(UTC) - timedelta(minutes=2)
+    send(db, "more")
+    inp = fake_turn[-1]
+    assert inp.stage == "assistant" and inp.returning is False and inp.state.expect is not None
+
+
+def test_live_expired_human_stage_stays_with_the_owner(fake_turn, configured):
+    ctx = {"language": "te", "human_note_sent": True}
+    db = FakeDb(state="human", context=ctx)
+    db.session.last_customer_at = datetime.now(UTC) - timedelta(hours=2)
+    send(db, "hello")
+    assert db.session.state == "human" and db.session.context["language"] == "te"
+    assert fake_turn == []  # the dialogue never runs
+
+
+class RequestRows:
+    def __init__(self, rows):
+        self.rows = rows
+
+    def scalars(self):
+        return self
+
+    def all(self):
+        return self.rows
+
+
+class Savepoint:
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+
+class RequestsDb(FakeDb):
+    """FakeDb that also answers the whatsapp_requests query (or fails it: table missing)."""
+
+    def __init__(self, rows=None, fail=False, **kw):
+        super().__init__(**kw)
+        self.rows = rows or []
+        self.fail = fail
+
+    def begin_nested(self):
+        return Savepoint()
+
+    async def execute(self, stmt, params=None):
+        if "whatsapp_requests" in str(stmt):
+            if self.fail:
+                raise RuntimeError('relation "whatsapp_requests" does not exist')
+            return RequestRows(self.rows)
+        return await super().execute(stmt, params)
+
+
+def request_row(**kw):
+    base = dict(id=1, kind="order", status="new", product_id=2, colour_key="blue", size_label="M",
+                quantity=2, price=Decimal("86"), note=None, created_at=NOW)
+    base.update(kw)
+    return SimpleNamespace(**base)
+
+
+def test_customer_requests_summary_and_failures(monkeypatch):
+    from app.whatsapp_types import ProductFacts, Variant
+
+    trunk = ProductFacts(2, "Printed Men Trunk", None, None, None, None, None, Decimal(86), False,
+                         (Variant("blue", (("M", 1),)),))
+
+    class Cat:
+        def __init__(self, db):
+            pass
+
+        async def get(self, ids):
+            return [trunk] if 2 in ids else []
+
+    monkeypatch.setattr(agent, "SqlCatalogue", Cat)
+    rows = [request_row(), request_row(id=2, kind="service", product_id=None, colour_key=None, size_label=None,
+                                       quantity=1, price=None, note="Printing; quantity: 20", status="done")]
+    out = asyncio.run(customer_requests(RequestsDb(rows), 1))
+    assert out == (
+        {"kind": "order", "status": "new", "title": "Printed Men Trunk", "colour": "Blue", "size": "M",
+         "quantity": 2, "price": 86.0, "created_at": NOW.isoformat()},
+        {"kind": "service", "status": "done", "title": "Printing; quantity: 20", "colour": None, "size": None,
+         "quantity": 1, "price": None, "created_at": NOW.isoformat()},
+    )
+    assert asyncio.run(customer_requests(RequestsDb(fail=True), 1)) == ()  # table not migrated yet
+    assert asyncio.run(customer_requests(FakeDb(), 1)) == ()  # anything unexpected: empty
+
+    class Broken(Cat):
+        async def get(self, ids):
+            raise RuntimeError("catalogue down")
+
+    monkeypatch.setattr(agent, "SqlCatalogue", Broken)
+    titles = asyncio.run(customer_requests(RequestsDb(rows), 1))
+    assert titles[0]["title"] is None and titles[1]["title"] == "Printing; quantity: 20"
+
+
+def test_live_turn_receives_the_customers_requests(fake_turn, configured, monkeypatch):
+    monkeypatch.setattr(agent, "customer_requests", _fixed_requests)
+    db = FakeDb(context=DialogueState(language="en").model_dump(mode="json"))
+    send(db, "what about my order?")
+    assert fake_turn[-1].customer_requests == FIXED
+
+
+FIXED = ({"kind": "order", "status": "new", "title": "Printed Men Trunk", "colour": "Blue", "size": "M",
+          "quantity": 1, "price": 86.0, "created_at": NOW.isoformat()},)
+
+
+async def _fixed_requests(db, contact_id):
+    assert contact_id == 1
+    return FIXED
+
+
+def test_live_order_lead_keeps_the_assistant_stage(configured, monkeypatch):
+    saved = []
+
+    async def turn(inp, catalogue, interpret):
+        state = inp.state.model_copy(deep=True)
+        return DialogueOutput(
+            reply="Order noted: Printed Men Trunk, Blue, M, ₹86. The owner will confirm.",
+            stage="assistant", state=state, action="select", resolved_by="rule",
+            leads=[{"kind": "order", "product_id": 2, "colour_key": "blue", "size_label": "M",
+                    "price": Decimal("86"), "quantity": 2, "note": None}],
+        )
+
+    async def fake_save(db, contact_id, leads, now):
+        saved.append(leads)
+
+    monkeypatch.setattr(agent.dialogue, "handle_turn", turn)
+    monkeypatch.setattr(agent, "planner", None)
+    monkeypatch.setattr(agent, "SqlCatalogue", lambda db: None)
+    monkeypatch.setattr(agent, "save_leads", fake_save)
+    db = FakeDb(context=DialogueState(language="en").model_dump(mode="json"))
+    out = send(db, "I'll take 2")
+    assert out["reply"].startswith("Order noted")
+    assert db.session.state == "assistant" and db.session.context.get("v") == 2
+    assert "human_note_sent" not in db.session.context
+    assert saved and saved[0][0]["quantity"] == 2
+    assert not waiting_note_due(db.session.state, db.session.context, db.session.messages)
+    # The next message goes to the dialogue again, not to the owner-waiting note.
+    monkeypatch.setattr(agent.dialogue, "handle_turn", turn)
+    again = send(db, "thanks")
+    assert again["reply"].startswith("Order noted") and db.session.state == "assistant"

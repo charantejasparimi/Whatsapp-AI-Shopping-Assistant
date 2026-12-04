@@ -111,12 +111,12 @@ Step actions:
 search: asks for a clothing type/brand/colour/need ("chali ki" = cold -> sweater/hoodie; one step per category).
 browse: "anni chupinchu"/"what do you have"/"vere emaina": no type; clear category and any filter they drop.
 details: asks about a product (detail_topic general|price|fabric|sizes|colours|availability|measurements).
-photo: wants a photo. order: buy/take an item ("teesukuntanu", "I'll take"); ids + size/colour said.
+photo: wants a photo. order: buy/take an item ("teesukuntanu", "I'll take", another one: "idhi kuda kavali", "this also", "inkoti kavali"); ids + size/colour said. The server asks the quantity and sends the summary; an order never hands the chat to the owner.
 compare: which is better (2-3 ids). cheapest: cheapest/cheaper/"takkuva rate" in last or current filters.
 service: stitching/tailoring/printing/uniforms/custom orders; fill service with what is stated.
 policy: discount, delivery, returns, payment, location (address/map/phone), hours, other. Several topics in one step.
 owner: wants the owner/a person. language: set language. greeting, thanks, ack (ok with no expect), unrelated.
-answer_expect: reply to expect: "haa/avunu/ok" answer yes, "vaddu/no" answer no, a size/colour/number in value.
+answer_expect: reply to expect: "haa/avunu/ok" answer yes, "vaddu/no" answer no, a size/colour/number in value (expect order field quantity: the count, "rendu" -> "2").
 clarify: gibberish or cannot tell what they want.
 Multi-part messages: one step per part (max 3), e.g. price + photo.
 

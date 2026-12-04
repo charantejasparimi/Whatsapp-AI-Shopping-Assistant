@@ -15,6 +15,7 @@ import { useScreenActive } from '@/lib/whatsapp-chats';
 import {
   contactLabel,
   requestPrice,
+  requestVariant,
   setRequestStatus,
   useRequests,
   type CustomerRequest,
@@ -148,7 +149,7 @@ export default function StockRequests() {
               </Pressable>
 
               {g.items.map((it) => {
-                const variant = [it.colour_name, it.size_label].filter(Boolean).join(' · ');
+                const variant = requestVariant(it);
                 const price = requestPrice(it);
                 return (
                   <View key={it.id} style={[styles.person, it.status === 'done' && { opacity: 0.6 }]}>

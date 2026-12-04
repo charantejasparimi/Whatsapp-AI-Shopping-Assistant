@@ -25,6 +25,7 @@ export type CustomerRequest = {
   colour_name: string | null;
   size_label: string | null;
   price: number | null;
+  quantity?: number; // pieces; older servers omit it (= 1)
   note: string | null;
 };
 
@@ -62,10 +63,25 @@ export function requestPrice(item: CustomerRequest): number | null {
   return item.price ?? item.product?.price ?? null;
 }
 
-// "Printed Men Trunk · Blue · M · ₹86"
+// "× 2" when more than one piece was asked for, else null.
+export function requestQuantity(item: Pick<CustomerRequest, 'quantity'>): string | null {
+  const n = item.quantity;
+  return typeof n === 'number' && Number.isInteger(n) && n > 1 ? `× ${n}` : null;
+}
+
+// "Blue · M × 2" (colour, size, and the quantity when more than one).
+export function requestVariant(item: CustomerRequest): string {
+  const qty = requestQuantity(item);
+  const size = item.size_label?.trim() ? (qty ? `${item.size_label} ${qty}` : item.size_label) : qty;
+  return [item.colour_name, size]
+    .filter((part): part is string => !!part && String(part).trim() !== '')
+    .join(' · ');
+}
+
+// "Printed Men Trunk · Blue · M × 2 · ₹86"
 export function requestItemLine(item: CustomerRequest): string {
   const price = requestPrice(item);
-  return [item.product?.title, item.colour_name, item.size_label, price !== null ? rupees(price) : null]
+  return [item.product?.title, requestVariant(item), price !== null ? rupees(price) : null]
     .filter((part): part is string => !!part && String(part).trim() !== '')
     .join(' · ');
 }

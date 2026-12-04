@@ -632,22 +632,31 @@ def test_ack_with_pending_owner_offer_still_means_yes():
 
 @pytest.mark.parametrize("text", ["teesukuntanu", "idi kavali", "naaku idi kavali", "I'll take it",
                                   "book cheyyandi", "order", "confirm", "తీసుకుంటాను", "ఇది కావాలి"])
-def test_purchase_intent_summarises_and_hands_over(text):
-    """Fix 3: one product in view with one size/colour -> summary from fresh facts + handover."""
+def test_purchase_intent_asks_quantity_then_summarises_and_stays_with_the_assistant(text):
+    """Fix 3: one product in view with one size/colour -> "Enni kavali?", then the summary from
+    fresh facts. The chat stays with the assistant (orders never end the bot)."""
     chat = assistant(lang="tenglish", last_results=[2], selected=2, filters=Filters(category="shirt"))
     out = chat.say(text)
-    assert out.handover and out.stage == "human" and out.shown_product_ids == [2]
+    assert not out.handover and out.stage == "assistant" and out.shown_product_ids == [2]
+    assert "Enni kavali?" in out.reply and chat.state.pending.kind == "quantity"
+    assert [(lead["kind"], lead["quantity"]) for lead in out.leads] == [("order", 1)]
+    out = chat.say("2")
+    assert not out.handover and out.stage == "assistant" and out.shown_product_ids == [2]
     assert "Classic Formal Shirt" in out.reply and "₹200" in out.reply and "size M" in out.reply
+    assert "× 2" in out.reply and "Inka emaina kavala?" in out.reply
     assert "owner ki" in out.reply and "reserve" not in out.reply.lower()
+    assert [(lead["kind"], lead["quantity"]) for lead in out.leads] == [("order", 2)]
 
 
 def test_purchase_as_swipe_reply_to_a_photo():
     chat = assistant(last_results=[2, 3], refs=[DeliveryRef(m="wamid.p3", p=[3], c="green")])
     out = chat.say("ఇది కావాలి", reply_to_id="wamid.p3")
-    assert out.handover and out.shown_product_ids == [3] and "₹650" in out.reply
+    assert not out.handover and out.shown_product_ids == [3] and "₹650" in out.reply
+    out = chat.say("1")
+    assert not out.handover and out.stage == "assistant" and "₹650" in out.reply and "× 1" in out.reply
 
 
-def test_purchase_asks_missing_size_once_then_hands_over():
+def test_purchase_asks_missing_size_once_then_quantity():
     rows = inventory(p1={"sizes": {"XL": 3, "M": 2}})
     chat = Chat(stage="assistant", catalogue=FixtureCatalogue(rows),
                 state=DialogueState(language="en", last_results=[1], selected=1))
@@ -655,13 +664,24 @@ def test_purchase_asks_missing_size_once_then_hands_over():
     assert not out.handover and "which size" in out.reply and "M, XL" in out.reply
     assert chat.state.pending.kind == "owner_offer" and chat.state.pending.field == "size"
     out = chat.say("XL")
-    assert out.handover and "size XL" in out.reply and "₹799" in out.reply and "Blue" in out.reply
+    assert not out.handover and "How many" in out.reply and chat.state.pending.kind == "quantity"
+    out = chat.say("rendu")
+    assert not out.handover and out.stage == "assistant"
+    assert "size XL" in out.reply and "₹799 each" in out.reply and "Blue" in out.reply and "× 2" in out.reply
+    assert out.leads[0]["size_label"] == "XL" and out.leads[0]["quantity"] == 2
+
+
+def test_purchase_with_quantity_in_the_message_skips_the_question():
+    chat = assistant(lang="en", last_results=[2], selected=2)
+    out = chat.say("I'll take 3 pieces")
+    assert "× 3" in out.reply and out.leads[0]["kind"] == "order" and out.leads[0]["quantity"] == 3
 
 
 def test_purchase_without_a_price_says_owner_confirms():
     chat = assistant(last_results=[5], selected=5)
     out = chat.say("order")
-    assert out.handover and "owner confirms" in out.reply and "₹" not in out.reply
+    out = chat.say("1")
+    assert not out.handover and "owner confirms" in out.reply and "₹" not in out.reply
 
 
 @pytest.mark.parametrize("text", ["chupinchu", "anni chupinchu", "em undi", "em unnai", "shop lo em unnai",
