@@ -9,6 +9,9 @@ import { ChevronRight } from '@/components/icons';
 import { CloseIcon, DownloadIcon, PhotoIcon, PlusIcon, SearchIcon } from '@/components/icons-extra';
 import { CatalogSelect } from '@/components/catalog-select';
 import { StockTabs } from '@/components/stock-tabs';
+import { useOwnerKey } from '@/lib/owner-key';
+import { useScreenActive } from '@/lib/whatsapp-chats';
+import { useNewRequestCount } from '@/lib/whatsapp-requests';
 import { SideScreen } from '@/components/side-screen';
 import { Txt } from '@/components/txt';
 import { rupees, titleOf, stockOptionName, useStockOptions, useArchive, useBrands, useModels, useSummary, type StockModel, type StockOption } from '@/lib/stock';
@@ -24,6 +27,7 @@ export default function StockList() {
   const [audienceId, setAudienceId] = useState<number | null>(null);
   const [categoryId, setCategoryId] = useState<number | null>(null);
   const options = useStockOptions();
+  const newRequests = useNewRequestCount(useScreenActive(), useOwnerKey());
   const audiences = (options.data ?? []).filter((o) => o.kind === 'audience' && o.active);
   const categories = (options.data ?? []).filter((o) => o.kind === 'category' && o.active && (audienceId === null || o.audience_id === null || o.audience_id === audienceId));
   const selectedCategory = categories.find((o) => o.id === categoryId);
@@ -66,7 +70,7 @@ export default function StockList() {
           <DownloadIcon />
         </Pressable>
       }>
-      <StockTabs active="items" />
+      <StockTabs active="items" newRequests={newRequests} />
       <View style={styles.searchWrap}>
         <View style={styles.search}>
           <SearchIcon />

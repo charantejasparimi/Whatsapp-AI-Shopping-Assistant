@@ -683,5 +683,30 @@
     "openRequestsHint": "Opens the Requests tab",
     "moreRequests": "+{{n}} more in Requests",
     "homeRequests": "{{name}}, {{n}} new customer requests"
+  },
+  "stockReq": {
+    "tab": "Requests",
+    "title": "Customer requests",
+    "hint": "Products customers asked about or want on WhatsApp, and who asked.",
+    "filter_new": "New",
+    "filter_done": "Done",
+    "filter_all": "All",
+    "people_one": "{{count}} customer",
+    "people_other": "{{count}} customers",
+    "wants": "Wants {{variant}}{{price}}",
+    "asked": "Asked about {{variant}}{{price}}",
+    "anyVariant": "this item",
+    "serviceGroup": "Tailoring / printing",
+    "serviceNoNote": "Tailoring or printing enquiry",
+    "markDone": "Mark done",
+    "markNew": "Mark new",
+    "openChat": "Open chat",
+    "call": "Call",
+    "empty_new": "No new requests",
+    "empty_done": "No requests marked done yet",
+    "empty_all": "No customer requests yet",
+    "emptyHint": "When a customer asks about or orders a product on WhatsApp, it shows up here.",
+    "locked": "Unlock the WhatsApp controls to see customer requests.",
+    "openWhatsapp": "Open WhatsApp settings"
   }
 }
