@@ -6,6 +6,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 
 import { ColourPhotos } from '@/components/colour-photos';
+import { DeleteItemButton } from '@/components/delete-item-button';
 import { CheckIcon, CloseIcon, PlusIcon } from '@/components/icons-extra';
 import { PalettePicker } from '@/components/palette-picker';
 import { TopBar } from '@/components/top-bar';
@@ -147,6 +148,8 @@ export default function ModelDetail() {
             </Txt>
           </View>
         ) : null}
+
+        <DeleteItemButton id={id} name={titleOf(m, lang)} />
       </ScrollView>
 
       <View style={styles.status} accessibilityLiveRegion="polite">
