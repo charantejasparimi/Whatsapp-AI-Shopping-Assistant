@@ -19,6 +19,14 @@ export type GridRow = {
 export type GridSizes = Record<string, { label: string; qty: number }[]>;
 
 const QUICK = ['S', 'M', 'L', 'XL', '2XL', '3XL'];
+// Pants are sold by waist size, not S/M/L.
+const WAIST = ['28', '30', '32', '34', '36', '38', '40'];
+const WAIST_CATEGORY = /trouser|pant|jean|track|cargo|chino|ప్యాంట్|ట్రాక్|జీన్స్/i;
+
+/** The quick size buttons for a clothing type: waist numbers for trousers, jeans and tracks. */
+export function quickSizesFor(categoryName: string | null | undefined): string[] {
+  return categoryName && WAIST_CATEGORY.test(categoryName) ? WAIST : QUICK;
+}
 const LETTERS = ['XXS', 'XS', 'S', 'M', 'L', 'XL', '2XL', '3XL', '4XL', '5XL', '6XL'];
 
 // Same rules as the server: "xxl" = "2XL", letters in wearing order, then waist numbers.
@@ -43,7 +51,9 @@ export function StockSizesGrid({
   onAddLabel,
   onRemoveLabel,
   onRemoveRow,
+  quick = QUICK,
 }: {
+  quick?: string[];
   rows: GridRow[];
   sizes: GridSizes;
   onSetQty: (key: string, label: string, qty: number) => void;
@@ -71,7 +81,7 @@ export function StockSizesGrid({
           {t('newItem.sizesQuick')}
         </Txt>
         <View style={styles.chips}>
-          {QUICK.filter((l) => !labels.includes(l)).map((l) => (
+          {quick.filter((l) => !labels.includes(l)).map((l) => (
             <Pressable
               key={l}
               accessibilityRole="button"
