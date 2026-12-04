@@ -21,11 +21,11 @@
     "orders": "ఆర్డర్లు",
     "ordersSub": "టైలరింగ్, ప్రింటింగ్ ఆర్డర్లు",
     "open": "{{name}} తెరవండి",
-    "low": "{{count}} తక్కువగా ఉన్నాయి",
-    "pieces_one": "{{count}} ముక్క",
-    "pieces_other": "{{count}} ముక్కలు",
-    "newOrders": "{{count}} కొత్తవి",
-    "dueWeek": "ఈ వారం {{count}} గడువు"
+    "low": "{{n}} తక్కువగా ఉన్నాయి",
+    "pieces_one": "{{n}} ముక్క",
+    "pieces_other": "{{n}} ముక్కలు",
+    "newOrders": "{{n}} కొత్తవి",
+    "dueWeek": "ఈ వారం {{n}} గడువు"
   },
   "stock": {
     "title": "స్టాక్",

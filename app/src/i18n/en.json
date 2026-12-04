@@ -21,11 +21,11 @@
     "orders": "Orders",
     "ordersSub": "Tailoring and printing orders",
     "open": "Open {{name}}",
-    "low": "{{count}} running low",
-    "pieces_one": "{{count}} piece",
-    "pieces_other": "{{count}} pieces",
-    "newOrders": "{{count}} new",
-    "dueWeek": "{{count}} due this week"
+    "low": "{{n}} running low",
+    "pieces_one": "{{n}} piece",
+    "pieces_other": "{{n}} pieces",
+    "newOrders": "{{n}} new",
+    "dueWeek": "{{n}} due this week"
   },
   "stock": {
     "title": "Stock",
