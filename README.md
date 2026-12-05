@@ -4,7 +4,47 @@ A phone app for BCube, a men's clothing and tailoring shop. The app replaces the
 
 - **WhatsApp pairing:** [bridge setup](whatsapp-bridge/README.md)
 
-**Status (4 Dec 2026):** stock, orders, statistics, downloads and the WhatsApp assistant (v3) all work. Everything runs on a local machine against a Neon Postgres project. The API is not deployed yet and there is no APK yet (Phase 9).
+**Status (5 Dec 2026):** stock, orders, statistics, downloads and the WhatsApp assistant (v3) all work. Everything runs on a local machine against a Neon Postgres project. The API is not deployed yet and there is no APK yet (Phase 9).
+
+## Demo
+
+### WhatsApp shopping assistant
+
+Two real conversations with the assistant against the shop's stock, from the app's offline simulator (same bot, nothing sent to WhatsApp).
+
+<table>
+  <tr>
+    <th>Tenglish: "banian undha" → vests → order</th>
+    <th>English: styles and "cheapest under ₹450"</th>
+  </tr>
+  <tr>
+    <td valign="top"><img src="docs/screenshots/whatsapp-tenglish.jpg" width="300" alt="Customer asks 'banian undha' in Tenglish; the assistant shows three vests with photos and prices, then takes 'rendodi M size 2 kavali' as an order for the second vest, size M, quantity 2"></td>
+    <td valign="top"><img src="docs/screenshots/whatsapp-english.jpg" width="300" alt="Customer asks 'any checks shirt?' and gets the one checkered shirt in stock, then 'cheapest hoodie under 450?' and gets the ₹430 hoodie with photos"></td>
+  </tr>
+</table>
+
+- "banian undha" (any vests?) finds vests, not trunks. "rendodi M size 2 kavali" (the second one, size M, two pieces) becomes an order for the owner.
+- "any checks shirt?" understands the style. "cheapest hoodie under 450?" says what it searched and names the ₹430 hoodie.
+- Every price, size and colour in a reply comes from the database. A fact checker blocks anything else.
+
+### Admin app
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/screenshots/home.jpg" width="200" alt="Home screen with Stock and Orders tiles"><br><sub>Home</sub></td>
+    <td align="center"><img src="docs/screenshots/stock-list.jpg" width="200" alt="Stock list with search, brand and clothing-type filters and low-stock chips"><br><sub>Stock list</sub></td>
+    <td align="center"><img src="docs/screenshots/stock-item.jpg" width="200" alt="Item page with colour photos and plus/minus pieces per size"><br><sub>Item: pieces per size</sub></td>
+    <td align="center"><img src="docs/screenshots/requests.jpg" width="200" alt="Customer requests from WhatsApp grouped by product, with Mark done, Open chat and Call"><br><sub>WhatsApp requests</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/dropdowns.jpg" width="200" alt="Manage dropdowns: clothing types with their size format and range"><br><sub>Clothing types and sizes</sub></td>
+    <td align="center"><img src="docs/screenshots/new-order.jpg" width="200" alt="New tailoring order form"><br><sub>New tailoring order</sub></td>
+    <td align="center"><img src="docs/screenshots/downloads.jpg" width="200" alt="Downloads: stock list, photo catalogue, photos ZIP and orders list in Excel and PDF"><br><sub>Downloads</sub></td>
+    <td align="center"><img src="docs/screenshots/home-telugu.jpg" width="200" alt="Home screen in Telugu"><br><sub>Every screen in Telugu</sub></td>
+  </tr>
+</table>
+
+<sub>The product photos are sample listings used for testing. Customer names and phone numbers are blurred.</sub>
 
 ## What is built
 
@@ -129,6 +169,10 @@ npm run dev:app        # Expo; press w for the browser
 npm run dev:whatsapp   # WhatsApp bridge; pair once from Home → WhatsApp
 ```
 
+To stop, press **Ctrl+C** in each terminal. The WhatsApp login is saved in `whatsapp-bridge/.runtime/session`, so the next start needs no QR.
+
+**Keep private:** `.env.local` (keys and database address) and `whatsapp-bridge/.runtime/` (the shop's WhatsApp login) are git-ignored and must never be uploaded.
+
 To test the assistant on WhatsApp:
 1. Turn on **Automatic replies** in Home → WhatsApp.
 2. Add your number as an approved contact, or turn on **Self-chat test**.
@@ -147,10 +191,9 @@ cd api && uv run python -m scripts.sim_chat --session /tmp/s.json --catalogue sh
 
 Database tests are **off by default**, because they write to whatever database `.env.local` points at (the live shop).
 
-**Assistant scores** (latest, live AI, no invented facts):
-- gold set: 138 of 147
-- unseen-phrasing set: 105 of 116
-- 0 hard failures on unseen messages
+**Assistant scores** (latest, live AI):
+- gold set: 137 of 147, with no invented facts;
+- unseen-phrasing set: 107 of 116. One reply mentioned an item in a size the customer had not asked for; tightening the fact checker for this is the next fix.
 
 ## What is remaining
 
@@ -160,7 +203,7 @@ Database tests are **off by default**, because they write to whatever database `
   - a shared shop key or PIN before the API is public (there is no login);
   - CORS allowlist, rate limits and backups;
   - clean-up of unattached uploads.
-- **WhatsApp assistant:** answer "which brand?" directly. The four fixes from the real-catalogue tests are done: banian/vest, formal/checks styles, "show more" within the same type, and "cheapest" naming what it searched.
+- **WhatsApp assistant:** tighten the fact checker so a draft cannot mention an item in another size, and answer "which brand?" directly. The four fixes from the real-catalogue tests are done: banian/vest, formal/checks styles, "show more" within the same type, and "cheapest" naming what it searched.
 - **Sample data:** the 82 Flipkart products and their photos are for testing. Remove them (search the note "Sample from Flipkart") before real use.
 
 Decided while building:
