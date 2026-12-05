@@ -76,7 +76,7 @@ uv run pytest -q tests/test_whatsapp_pairing.py
 
 The automated tests use fake sockets and a fake clock; they do not pair or send messages. Mobile-size browser checks covered QR visibility, expiry/refresh, connected state, reconnecting state, Telugu, owner-key entry and stopping polls on navigation. A real WhatsApp handshake returned a QR during implementation. A successful paired-account connection and real-phone scanning still require the owner's scan.
 
-See [the full assistant plan](../docs/whatsapp-agent/README.md) for allowlisted customer chats, menus, product recommendations and human handover. Those features are not enabled by this service.
+The assistant (in `api/app`) handles allowlisted customer chats, menus, product recommendations and human handover. Those features are not enabled by this service.
 
 ## Messaging and self-chat testing
 

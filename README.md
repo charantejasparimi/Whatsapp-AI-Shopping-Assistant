@@ -1,6 +1,6 @@
 # Shop Admin (BCube)
 
-A phone app for BCube, a men's clothing and tailoring shop near Govt College, Chodavaram. Two brothers run it. The app replaces the stock notebook. It also runs a **WhatsApp shopping assistant** that answers customers from the real stock and passes orders to the owner. Every screen works in English or Telugu.
+A phone app for BCube, a men's clothing and tailoring shop. The app replaces the stock notebook. It also runs a **WhatsApp shopping assistant** that answers customers from the real stock and passes orders to the owner. Every screen works in English or Telugu.
 
 - **WhatsApp pairing:** [bridge setup](whatsapp-bridge/README.md)
 
@@ -111,8 +111,8 @@ GROQ_API_KEY=...
 ISOQUANT_API_KEY=...            # WhatsApp planner (primary)
 WHATSAPP_BRIDGE_SECRET=...      # any long random string
 SHOP_NAME="BCube"
-SHOP_ADDRESS="Near Govt College, Chodavaram"
-SHOP_PHONE="+91 98765 43210"    # placeholder for now
+SHOP_ADDRESS="Your shop address"
+SHOP_PHONE="+91 90000 00000"    # your shop phone
 SHOP_HOURS="10 AM - 8 PM"
 # optional: WHATSAPP_ENGINE=v2 (old bot), AI_REASONING_EFFORT=none (faster, slightly less accurate)
 ```
@@ -161,11 +161,6 @@ Database tests are **off by default**, because they write to whatever database `
   - CORS allowlist, rate limits and backups;
   - clean-up of unattached uploads.
 - **WhatsApp assistant:** answer "which brand?" directly. The four fixes from the real-catalogue tests are done: banian/vest, formal/checks styles, "show more" within the same type, and "cheapest" naming what it searched.
-- **Owner checks:**
-  - confirm the real shop phone number (+91 98765 43210 is a placeholder);
-  - score about 30 Telugu and Tenglish replies for naturalness;
-  - test on a real phone.
-- **Security:** rotate the Groq and Isoquant keys. Both were pasted in a chat.
 - **Sample data:** the 82 Flipkart products and their photos are for testing. Remove them (search the note "Sample from Flipkart") before real use.
 
 Decided while building:
