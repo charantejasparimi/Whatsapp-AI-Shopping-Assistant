@@ -1,13 +1,44 @@
+# Dependencies
 node_modules/
+.venv/
+
+# Secrets and local config (keep only the *.example templates)
 .env
 .env.*
 !.env.example
+*.pem
+*.key
+*.p8
+*.p12
+*.jks
+*.mobileprovision
+
+# WhatsApp pairing session (this IS a login to the shop's WhatsApp number)
+whatsapp-bridge/.runtime/
+**/auth_info*/
+**/creds.json
+
+# Neon local state
 .neon
+
+# Build output and caches
+dist/
+web-build/
+.expo/
 __pycache__/
 *.pyc
-.venv/
 .pytest_cache/
-dist/
+.ruff_cache/
+.mypy_cache/
+*.tsbuildinfo
+expo-env.d.ts
 
-# Shop WhatsApp pairing credentials and invalid-session backups.
-whatsapp-bridge/.runtime/
+# Editor, OS, AI-tool local files
+.DS_Store
+.vscode/
+.idea/
+.claude/
+.worktrees/
+
+# Exports and generated files
+*.log

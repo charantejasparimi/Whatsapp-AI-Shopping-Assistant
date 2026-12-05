@@ -2,13 +2,9 @@
 
 A phone app for BCube, a men's clothing and tailoring shop near Govt College, Chodavaram. Two brothers run it. The app replaces the stock notebook. It also runs a **WhatsApp shopping assistant** that answers customers from the real stock and passes orders to the owner. Every screen works in English or Telugu.
 
-- **Plan:** [Shop Admin App: Understanding and Build Plan](https://claude.ai/artifact/DHvwvztMk7veXEYx1tTreg)
-- **Screens:** [Tailor Shop Admin design canvas](https://claude.ai/artifact/Wi5JfkAoQgrDdxdFnQWeSj)
-- **WhatsApp assistant design:** [v3 design](docs/whatsapp-agent/v3-design.md), with the [earlier plan and reviews](docs/whatsapp-agent/README.md) and [benchmarks](docs/whatsapp-agent/benchmarks)
 - **WhatsApp pairing:** [bridge setup](whatsapp-bridge/README.md)
-- **Change log for testers:** [newchanges.md](newchanges.md)
 
-**Status (4 Dec 2026):** stock, orders, statistics, downloads and the WhatsApp assistant (v3) all work. Everything runs on the owner's laptop against the Neon project `purple-pine-23595123`. The API is not deployed yet and there is no APK yet (Phase 9).
+**Status (4 Dec 2026):** stock, orders, statistics, downloads and the WhatsApp assistant (v3) all work. Everything runs on a local machine against a Neon Postgres project. The API is not deployed yet and there is no APK yet (Phase 9).
 
 ## What is built
 
