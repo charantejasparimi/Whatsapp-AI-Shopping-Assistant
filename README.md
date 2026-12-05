@@ -1,6 +1,6 @@
-# Shop Admin (BCube)
+# Retail Clothing Shop Assistant
 
-A phone app for BCube, a men's clothing and tailoring shop. The app replaces the stock notebook. It also runs a **WhatsApp shopping assistant** that answers customers from the real stock and passes orders to the owner. Every screen works in English or Telugu.
+A phone app for Retail Clothing Shop, a men's clothing and tailoring shop. The app replaces the stock notebook. It also runs a **WhatsApp shopping assistant** that answers customers from the real stock and passes orders to the owner. Every screen works in English or Telugu.
 
 - **WhatsApp pairing:** [bridge setup](whatsapp-bridge/README.md)
 
@@ -150,7 +150,7 @@ Add these to `.env.local` (git-ignored; [.env.example](.env.example) lists every
 GROQ_API_KEY=...
 ISOQUANT_API_KEY=...            # WhatsApp planner (primary)
 WHATSAPP_BRIDGE_SECRET=...      # any long random string
-SHOP_NAME="BCube"
+SHOP_NAME="Your Shop Name"
 SHOP_ADDRESS="Your shop address"
 SHOP_PHONE="+91 90000 00000"    # your shop phone
 SHOP_HOURS="10 AM - 8 PM"
